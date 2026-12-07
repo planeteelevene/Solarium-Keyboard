@@ -47,4 +47,27 @@ class ContractionsTest {
         assertEquals("don't", WordPredictorEngine.autoCorrectionFor("dont", en, "NORMAL"))
         assertNull(WordPredictorEngine.autoCorrectionFor("don't", en, "NORMAL"))
     }
+
+    @Test
+    fun unapostrophedContractionsAreCorrected() {
+        val en = Languages.EN
+        WordPredictorEngine.clearUserData()
+        assertEquals("I'm", WordPredictorEngine.autoCorrectionFor("im", en, "NORMAL"))
+        assertEquals("won't", WordPredictorEngine.autoCorrectionFor("wont", en, "NORMAL"))
+        assertEquals("can't", WordPredictorEngine.autoCorrectionFor("cant", en, "NORMAL"))
+        assertEquals("you're", WordPredictorEngine.autoCorrectionFor("youre", en, "NORMAL"))
+        assertEquals("they've", WordPredictorEngine.autoCorrectionFor("theyve", en, "NORMAL"))
+        assertEquals("o'clock", WordPredictorEngine.autoCorrectionFor("oclock", en, "NORMAL"))
+    }
+
+    @Test
+    fun capitalizedIllAndIdBecomeContractions() {
+        val en = Languages.EN
+        WordPredictorEngine.clearUserData()
+        assertEquals("I'll", WordPredictorEngine.autoCorrectionFor("Ill", en, "NORMAL"))
+        assertEquals("I'd", WordPredictorEngine.autoCorrectionFor("Id", en, "NORMAL"))
+        // со строчной это обычные слова («I feel ill») — не трогаем
+        assertNull(WordPredictorEngine.autoCorrectionFor("ill", en, "NORMAL"))
+        assertNull(WordPredictorEngine.autoCorrectionFor("id", en, "NORMAL"))
+    }
 }

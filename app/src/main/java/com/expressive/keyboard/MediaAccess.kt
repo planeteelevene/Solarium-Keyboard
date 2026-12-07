@@ -1,5 +1,6 @@
 package com.expressive.keyboard
 
+import android.app.Notification
 import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
@@ -8,12 +9,14 @@ import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Bundle
 import android.os.Handler
 import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
 import android.util.Base64
 import java.io.ByteArrayOutputStream
 
@@ -21,6 +24,27 @@ import java.io.ByteArrayOutputStream
 class MediaListenerService : NotificationListenerService() {
     override fun onListenerConnected() = ScriptHost.refreshMediaAccess()
     override fun onListenerDisconnected() = MediaBridge.stop()
+
+    /** Ловим коды подтверждения из уведомлений, когда включён автокод (без чтения SMS). */
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        val n = sbn ?: return
+        if (n.packageName == packageName) return
+        if (!KeyboardPrefs.prefs(this).getBoolean("auto_code_detect", true)) return
+        val extras = n.notification?.extras ?: return
+        val parts = buildList {
+            extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.let { add(it.toString()) }
+            extras.getCharSequence(Notification.EXTRA_TEXT)?.let { add(it.toString()) }
+            @Suppress("DEPRECATION")
+            runCatching {
+                extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+            }.getOrNull()?.forEach { entry ->
+                (entry as? Bundle)?.getCharSequence("text")?.let { add(it.toString()) }
+            }
+            extras.getCharSequence(Notification.EXTRA_TITLE)?.let { add(it.toString()) }
+        }
+        val text = parts.filter { it.isNotBlank() }.joinToString("\n")
+        OtpCapture.extract(text)?.let { OtpCapture.offer(it) }
+    }
 }
 
 internal object MediaBridge {

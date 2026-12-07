@@ -141,6 +141,18 @@ class UserLayoutsTest {
 
     /** Замена знака у пробела сохраняет узкое место, а не растягивает клавишу на всю ширину буквы. */
     @Test
+    fun updateTokenRoundTripsExistingKeyProperties() {
+        val original = KeyModel(
+            "a", weight = 1.25f, extraVariants = listOf("á"), output = "custom-output",
+            customVariants = listOf("à", "â"), upperLabel = "Ā", langVariants = listOf("ã"),
+            action = "plugin/command", added = true
+        )
+        val order = UserLayouts.encode(listOf(listOf(original)))
+        val restored = UserLayouts.apply(listOf(KeyRow(listOf(KeyModel("a")))), order).single().keys.single()
+        assertEquals(original, restored)
+    }
+
+    @Test
     fun replacedPunctuationKeepsPlaceWidth() {
         val tail = KeyRow(
             listOf(

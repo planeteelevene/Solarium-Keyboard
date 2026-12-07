@@ -275,10 +275,8 @@ fun ExpressiveTheme(settings: KeyboardSettings, appUi: Boolean = false, content:
         resolveColorScheme(context, dark, settings.themeMode == "AMOLED", settings)
     }
     val font = remember(settings.fontStyle, settings.customFontVersion) { FontRepository.resolve(context, settings) }
-    // экран настроек не берёт свой/моно/serif шрифт клавиатуры: с ним заголовки и кнопки расползаются
-    val uiFont = remember(font, appUi, settings.fontStyle) {
-        if (appUi && settings.fontStyle != "ROUNDED" && settings.fontStyle != "SYSTEM") FontRepository.resolve(context, KeyboardSettings()) else font
-    }
+    // The selected typography also applies to the app's settings screens.
+    val uiFont = remember(font, appUi, settings.fontStyle) { font }
     val typography = remember(uiFont) { typographyWith(uiFont) }
     if (appUi) {
         val view = LocalView.current

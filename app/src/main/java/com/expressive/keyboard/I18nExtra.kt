@@ -4,14 +4,14 @@ package com.expressive.keyboard
 
 internal val EN_EXTRA: Map<String, String> = hashMapOf(
     "Первый символ вводится при удержании без сдвига." to "Hold without sliding to enter the first symbol.",
-    "Цвета" to "Colors",
-    "Палитра Material You и цвета клавиш" to "Material You palette and key colors",
+    "Цвета" to "Colours",
+    "Палитра Material You и цвета клавиш" to "Material You palette and key colours",
     "Стиль и размер эмодзи, свои иконки" to "Emoji style and size, custom icons",
     "Порядок и видимость кнопок" to "Button order and visibility",
     "Выбрано" to "Selected",
     "Размер эмодзи" to "Emoji size",
     "Видео на фоне клавиатуры" to "Video keyboard background",
-    "Выберите видео из галереи в разделе «Цвета и фон»." to "Choose a video from your gallery in Colors and background.",
+    "Выберите видео из галереи в разделе «Цвета и фон»." to "Choose a video from your gallery in Colours and background.",
     "Чем крупнее эмодзи, тем меньше их помещается в ряду." to "Larger emoji leave room for fewer per row.",
     "Выбрать фон" to "Choose background",
     "Сменить фон" to "Change background",
@@ -136,7 +136,12 @@ internal val EN_EXTRA: Map<String, String> = hashMapOf(
     "Размер" to "Size",
     "Очистить диктовку" to "Clean up dictation",
     "Предпросмотр клавиатуры" to "Keyboard preview",
-    "Показывать мини-клавиатуру в разделах оформления" to "Show mini keyboard in Appearance sections"
+    "Показывать мини-клавиатуру в разделах оформления" to "Show mini keyboard in Appearance sections",
+    "Сокращения" to "Shortcuts",
+    "Сокращения: {0}" to "Shortcuts: {0}",
+    "Сокращение: например, омв" to "Shortcut: e.g. omw",
+    "Полный текст: например, on my way" to "Full text: e.g. on my way",
+    "Сокращение не добавлено: поле пустое или внутри пробел" to "Couldn’t add the shortcut: empty field or a space inside",
 )
 
 internal val ES_EXTRA: Map<String, String> = hashMapOf(
@@ -154,6 +159,11 @@ internal val ES_EXTRA: Map<String, String> = hashMapOf(
     "Сменить фон" to "Cambiar fondo",
     "Убрать фон" to "Quitar fondo",
     "Фото или видео из галереи" to "Foto o vídeo de la galería",
+    "Сокращения" to "Atajos",
+    "Сокращения: {0}" to "Atajos: {0}",
+    "Сокращение: например, омв" to "Atajo: por ejemplo, omw",
+    "Полный текст: например, on my way" to "Texto completo: por ejemplo, on my way",
+    "Сокращение не добавлено: поле пустое или внутри пробел" to "No se añadió el atajo: campo vacío o con un espacio dentro",
     "Не удалось открыть фото или видео" to "No se pudo abrir la foto o el vídeo",
     "Загрузка…" to "Cargando…",
     "Размещение фона" to "Posición del fondo",

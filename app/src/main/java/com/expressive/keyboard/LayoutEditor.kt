@@ -39,9 +39,12 @@ import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -92,6 +95,7 @@ object UserLayouts {
     private const val SERVICE = "§"
     /** Клавиша, добавленная в редакторе: в ряду она дополняет места, а не занимает чужое. */
     private const val ADDED = "§+"
+    private const val ENCODED = "§K:"
 
     fun parse(raw: String): Map<String, List<String>> = runCatching {
         if (raw.isBlank()) return emptyMap()
@@ -108,9 +112,55 @@ object UserLayouts {
         else -> SERVICE + k.type.name
     }
 
+    /** Stores non-default key properties in the layout token; plain legacy tokens remain readable. */
+    private fun persistedToken(k: KeyModel): String {
+        if (k.type != KeyType.CHARACTER) return token(k)
+        val hasExtraProperties = k.weight != 1f || k.extraVariants.isNotEmpty() || k.output != null ||
+            k.customVariants != null || k.upperLabel != null || k.langVariants != null || k.action != null
+        if (!hasExtraProperties) return token(k)
+        val bytes = java.io.ByteArrayOutputStream()
+        java.io.DataOutputStream(bytes).use { out ->
+            fun writeList(values: List<String>?) {
+                out.writeInt(values?.size ?: -1)
+                values?.forEach(out::writeUTF)
+            }
+            fun writeString(value: String?) {
+                out.writeBoolean(value != null)
+                if (value != null) out.writeUTF(value)
+            }
+            out.writeUTF(k.label)
+            out.writeFloat(k.weight)
+            out.writeBoolean(k.added)
+            writeList(k.extraVariants)
+            writeString(k.output)
+            writeList(k.customVariants)
+            writeString(k.upperLabel)
+            writeList(k.langVariants)
+            writeString(k.action)
+        }
+        return ENCODED + java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes.toByteArray())
+    }
+
+    private fun decodePersistedToken(value: String): KeyModel? = runCatching {
+        if (!value.startsWith(ENCODED)) return null
+        val bytes = java.util.Base64.getUrlDecoder().decode(value.removePrefix(ENCODED))
+        java.io.DataInputStream(java.io.ByteArrayInputStream(bytes)).use { input ->
+            fun readList(): List<String>? {
+                val size = input.readInt()
+                return if (size < 0) null else List(size) { input.readUTF() }
+            }
+            fun readString(): String? = if (input.readBoolean()) input.readUTF() else null
+            KeyModel(
+                label = input.readUTF(), weight = input.readFloat(), added = input.readBoolean(),
+                extraVariants = readList().orEmpty(), output = readString(), customVariants = readList(),
+                upperLabel = readString(), langVariants = readList(), action = readString()
+            )
+        }
+    }.getOrNull()
+
     /** Порядок всех клавиш рядов (промежутки не считаются) — для сохранения. */
     fun encode(rows: List<List<KeyModel>>): List<String> =
-        rows.flatMapIndexed { i, r -> (if (i > 0) listOf(ROW) else emptyList()) + r.map(::token) }
+        rows.flatMapIndexed { i, r -> (if (i > 0) listOf(ROW) else emptyList()) + r.map(::persistedToken) }
 
     /** Символьные клавиши рядов по порядку — старый формат. */
     fun editable(rows: List<KeyRow>): List<KeyModel> = rows.flatMap { r -> r.keys.filter { it.type == KeyType.CHARACTER } }
@@ -123,7 +173,7 @@ object UserLayouts {
         val all = if (tail != null) rows + tail else rows
         if (order.isNullOrEmpty()) return all
         // старый формат — ровно столько символов, сколько мест; если клавиш больше (добавлены свои) — новый
-        if (ROW !in order && order.none { it.startsWith(SERVICE) } && order.size == editable(rows).size) {
+        if (ROW !in order && order.none { it.startsWith(SERVICE) || it.startsWith(ENCODED) } && order.size == editable(rows).size) {
             return applyOld(rows, order) + listOfNotNull(tail)
         }
         return applyFull(all, order)
@@ -219,7 +269,7 @@ object UserLayouts {
                         linePlace += -1
                         continue
                     }
-                    if (t.startsWith(SERVICE)) {
+                    if (t.startsWith(SERVICE) && !t.startsWith(ENCODED)) {
                         val pi = claim { token(places[it]) == t }
                         if (pi >= 0) {
                             line += placeKey(pi)
@@ -230,7 +280,7 @@ object UserLayouts {
                     while (nextChar < charPlaces.size && claimed[charPlaces[nextChar]]) nextChar++
                     val pi = charPlaces.getOrNull(nextChar)
                     val i = pool.indexOfFirst { token(it) == t }
-                    val key = if (i >= 0) pool.removeAt(i) else KeyModel(t)
+                    val key = decodePersistedToken(t) ?: if (i >= 0) pool.removeAt(i) else KeyModel(t)
                     if (pi == null) {
                         line += key
                         linePlace += -1
@@ -239,7 +289,7 @@ object UserLayouts {
                         nextChar++
                         // буква на месте буквы — ширины места (ряды остаются ровными)
                         line += if (key.type == KeyType.CHARACTER && places[pi].type == KeyType.CHARACTER) {
-                            key.copy(weight = places[pi].weight)
+                            if (t.startsWith(ENCODED)) key else key.copy(weight = places[pi].weight)
                         } else key
                         linePlace += pi
                     }
@@ -252,7 +302,7 @@ object UserLayouts {
                         linePlace += -1
                         continue
                     }
-                    if (t.startsWith(SERVICE)) {
+                    if (t.startsWith(SERVICE) && !t.startsWith(ENCODED)) {
                         val pi = claim { token(places[it]) == t }
                         if (pi >= 0) {
                             line += placeKey(pi)
@@ -261,12 +311,12 @@ object UserLayouts {
                         continue
                     }
                     val i = pool.indexOfFirst { token(it) == t }
-                    val key = if (i >= 0) pool.removeAt(i) else KeyModel(t)
+                    val key = decodePersistedToken(t) ?: if (i >= 0) pool.removeAt(i) else KeyModel(t)
                     // своё место: сначала клавиша с той же подписью, иначе — место с тем же номером
                     var pi = claim { token(places[it]) == t }
                     if (pi < 0 && k < places.size) pi = claim { it == k && places[it].type == KeyType.CHARACTER }
                     line += if (key.type == KeyType.CHARACTER && pi >= 0 && places[pi].type == KeyType.CHARACTER) {
-                        key.copy(weight = places[pi].weight)
+                        if (t.startsWith(ENCODED)) key else key.copy(weight = places[pi].weight)
                     } else key
                     linePlace += pi
                 }
@@ -385,6 +435,7 @@ internal fun LayoutEditorPage(settings: KeyboardSettings) {
     var dragging by remember { mutableStateOf<String?>(null) }
     var dragDelta by remember { mutableStateOf(Offset.Zero) }
     var target by remember { mutableStateOf<String?>(null) }
+    val pickedSlot = selected?.let { sel -> slots.flatten().firstOrNull { it.id == sel } }
 
     fun sectionRows(section: String): List<List<EditorSlot>> = slots.filter { r -> r.firstOrNull()?.section == section }
 
@@ -504,13 +555,7 @@ internal fun LayoutEditorPage(settings: KeyboardSettings) {
                 }
             }
         }
-        // выбранную клавишу можно не менять местами, а заменить другим символом — без долгого нажатия
-        val pickedSlot = selected?.let { sel -> slots.flatten().firstOrNull { it.id == sel } }
         if (pickedSlot != null && pickedSlot.key.type == KeyType.CHARACTER) {
-            ActionItem(
-                Icons.Rounded.Edit, tr("Заменить символ на клавише «{0}»", pickedSlot.key.label),
-                tr("Поставить на это место другую букву, цифру, знак или смайл"), onClick = { editing = pickedSlot }
-            )
             // убрать можно столько клавиш, сколько добавлено в этот ряд: меньше, чем в обычной раскладке, нельзя
             val rowKeys = sectionRows(pickedSlot.section).getOrNull(pickedSlot.row).orEmpty()
             val baseSize = baseCounts[pickedSlot.section]?.getOrNull(pickedSlot.row) ?: rowKeys.size
@@ -538,6 +583,15 @@ internal fun LayoutEditorPage(settings: KeyboardSettings) {
                 UserLayouts.save(context, next, id, null)
                 selected = null
             })
+        }
+    }
+
+    if (pickedSlot != null && pickedSlot.key.type == KeyType.CHARACTER) {
+        SettingsSection(tr("Update keys")) {
+            ActionItem(
+                Icons.Rounded.Edit, tr("Update existing key: {0}", pickedSlot.key.label),
+                tr("Change this key while keeping its other properties"), onClick = { editing = pickedSlot }
+            )
         }
     }
 
@@ -586,26 +640,75 @@ internal fun LayoutEditorPage(settings: KeyboardSettings) {
 
     val e = editing
     if (e != null) {
-        // поле сразу пустое: набранный символ заменит старый целиком. Раньше старый символ был выделен, но
-        // после касания поля выделение сбрасывалось, и новый символ молча дописывался к старому.
-        var text by remember(e) { mutableStateOf("") }
+        var text by remember(e) { mutableStateOf(e.key.label) }
+        UserVariants.update(KeyboardPrefs.prefs(context).getString(UserVariants.PREF, null))
+        val initialVariants = UserVariants.map[e.key.label.lowercase()]
+        var secondary by remember(e) { mutableStateOf(initialVariants?.drop(1)?.joinToString(" ") ?: "") }
+        var secondaryChanged by remember(e) { mutableStateOf(false) }
+        var updateMatching by remember(e) { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { editing = null },
-            title = { Text(tr("Символ на клавише")) },
+            title = { Text(tr("Update existing key")) },
             text = {
-                OutlinedTextField(
-                    value = text, onValueChange = { text = it.take(8) }, singleLine = true,
-                    label = { Text(tr("Буква, цифра, знак или смайл")) },
-                    placeholder = { Text(e.key.label) },
-                    supportingText = { Text(tr("Сейчас на клавише «{0}». Набранное заменит его.", e.key.label)) },
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = text, onValueChange = { text = it.take(8) }, singleLine = true,
+                        label = { Text(tr("Буква, цифра, знак или смайл")) },
+                        placeholder = { Text(e.key.label) },
+                        supportingText = { Text(tr("Current key: {0}. Other key properties are kept.", e.key.label)) },
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = updateMatching, onCheckedChange = { updateMatching = it })
+                        Text(tr("Update every matching key in this layout"), style = MaterialTheme.typography.bodyMedium)
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        tonalElevation = 1.dp
+                    ) {
+                        OutlinedTextField(
+                            value = secondary,
+                            onValueChange = { secondary = it.take(80); secondaryChanged = true },
+                            singleLine = false,
+                            label = { Text("Long-press characters") },
+                            placeholder = { Text("e.g. á à â") },
+                            supportingText = { Text("The first character is the key's secondary output; the rest appear in the long-press picker.") },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+                                disabledContainerColor = MaterialTheme.colorScheme.surface
+                            ),
+                            modifier = Modifier.fillMaxWidth().padding(8.dp)
+                        )
+                    }
+                }
             },
             confirmButton = {
                 TextButton(enabled = text.isNotBlank(), onClick = {
                     val grid = sectionRows(e.section).map { r -> r.map { it.key }.toMutableList() }
-                    grid[e.row][e.index] = KeyModel(text.trim(), added = e.key.added)
+                    val primary = text.trim()
+                    val targets = if (updateMatching) {
+                        grid.flatMapIndexed { rowIndex, row ->
+                            row.indices.filter { row[it].label == e.key.label }.map { rowIndex to it }
+                        }
+                    } else listOf(e.row to e.index)
+                    targets.forEach { (row, index) -> grid[row][index] = grid[row][index].copy(label = primary) }
+
+                    val variants = UserVariants.map.toMutableMap()
+                    val oldVariants = initialVariants
+                    if (secondaryChanged) {
+                        val extras = UserVariants.split(secondary).filterNot { it.equals(primary, true) }.distinct()
+                        if (extras.isEmpty()) variants.remove(primary.lowercase())
+                        else variants[primary.lowercase()] = listOf(primary) + extras
+                    } else if (primary.lowercase() != e.key.label.lowercase() && oldVariants != null) {
+                        val extras = oldVariants.drop(1).filterNot { it.equals(primary, true) }.distinct()
+                        if (extras.isNotEmpty()) variants[primary.lowercase()] = listOf(primary) + extras
+                    }
+                    if (variants != UserVariants.map) UserVariants.save(context, variants)
                     saveSection(e.section, grid)
                     editing = null
                 }) { Text(tr("Готово")) }

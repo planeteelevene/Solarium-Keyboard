@@ -54,7 +54,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -125,6 +124,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -482,27 +482,34 @@ internal fun InlineSuggestionStrip(views: List<android.view.View>) {
 /** Куда уводить подсказки, которые не поместились: за любой экран. */
 private const val OFFSCREEN_PX = 100_000
 
-/** Панель редактирования: курсор, выделение, копировать и вставить. Стрелки повторяются при удержании. */
+/** Editing bar controls, ordered and hidden through the existing toolbar settings. */
 @Composable
-internal fun EditBar(state: KeyboardState, actions: KeyboardActions, palette: KeyPalette) {
+internal fun EditBar(state: KeyboardState, actions: KeyboardActions, settings: KeyboardSettings, palette: KeyPalette) {
     val tint = LocalSkin.current?.buttons?.text ?: palette.onFunc
-    Row(
-        Modifier.fillMaxWidth().height(40.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        EditButton(Icons.Rounded.FirstPage, "home", tint, palette, actions)
-        EditButton(Icons.Rounded.SelectAll, "select_all", tint, palette, actions)
-        EditButton(Icons.Rounded.KeyboardArrowUp, "up", tint, palette, actions, repeat = true)
-        EditButton(Icons.Rounded.KeyboardArrowLeft, "left", tint, palette, actions, repeat = true)
-        EditButton(Icons.Rounded.TextFields, "select", tint, palette, actions, selected = state.selectMode)
-        EditButton(Icons.Rounded.KeyboardArrowRight, "right", tint, palette, actions, repeat = true)
-        EditButton(Icons.Rounded.KeyboardArrowDown, "down", tint, palette, actions, repeat = true)
-        EditButton(Icons.Rounded.ContentCut, "cut", tint, palette, actions)
-        EditButton(Icons.Rounded.ContentCopy, "copy", tint, palette, actions)
-        EditButton(Icons.Rounded.ContentPaste, "paste", tint, palette, actions)
-        EditButton(Icons.AutoMirrored.Rounded.Backspace, "backspace", tint, palette, actions, repeat = true)
-        EditButton(Icons.Rounded.LastPage, "end", tint, palette, actions)
+    val controls = linkedMapOf(
+        "home" to Icons.Rounded.FirstPage,
+        "select_all" to Icons.Rounded.SelectAll,
+        "up" to Icons.Rounded.KeyboardArrowUp,
+        "left" to Icons.Rounded.KeyboardArrowLeft,
+        "resize" to Icons.Rounded.CropFree,
+        "right" to Icons.Rounded.KeyboardArrowRight,
+        "down" to Icons.Rounded.KeyboardArrowDown,
+        "cut" to Icons.Rounded.ContentCut,
+        "copy" to Icons.Rounded.ContentCopy,
+        "paste" to Icons.Rounded.ContentPaste,
+        "undo" to Icons.AutoMirrored.Rounded.Undo,
+        "redo" to Icons.AutoMirrored.Rounded.Redo,
+        "end" to Icons.Rounded.LastPage
+    )
+    val order = remember(settings.editBarOrder, settings.editBarHidden) {
+        (settings.editBarOrderList.filter { it in controls } + controls.keys.filter { it !in settings.editBarOrderList })
+            .filter { it !in settings.editBarHiddenSet }
+    }
+    Row(Modifier.fillMaxWidth().height(40.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+        order.forEach { id ->
+            if (id == "resize") KeyboardHeightResizerButton(state, tint)
+            else EditButton(controls.getValue(id), id, tint, palette, actions, repeat = id in setOf("up", "left", "right", "down"))
+        }
     }
 }
 
@@ -551,6 +558,29 @@ private fun RowScope.EditButton(
         ) {
             Icon(icon, null, tint = if (selected) palette.onAccent else tint, modifier = Modifier.size(21.dp))
         }
+    }
+}
+
+@Composable
+private fun RowScope.KeyboardHeightResizerButton(
+    state: KeyboardState,
+    tint: Color
+) {
+    val active = state.keyboardResizeMode
+    Box(
+        Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(12.dp))
+            .background(if (active) tint.copy(alpha = 0.18f) else Color.Transparent)
+            .clickable(
+                onClickLabel = if (active) "Turn keyboard resize mode off" else "Turn keyboard resize mode on"
+            ) { state.keyboardResizeMode = !state.keyboardResizeMode },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            Icons.Rounded.CropFree,
+            if (active) "Resize mode on" else "Resize keyboard",
+            tint = tint,
+            modifier = Modifier.size(21.dp)
+        )
     }
 }
 
@@ -723,6 +753,11 @@ internal fun ToolbarPill(state: KeyboardState, actions: KeyboardActions, setting
     var order by remember(ids) { mutableStateOf(ids) }
     var dragging by remember(ids, toolbarLayout) { mutableStateOf<String?>(null) }
     var dragDx by remember(ids, toolbarLayout) { mutableFloatStateOf(0f) }
+    // сдвиги соседей при смене слотов: id → смещение в px, с которого кнопка плавно доезжает до своего места
+    val nudges = remember { mutableMapOf<String, Float>() }
+    var nudgeGen by remember { mutableStateOf(0) }
+    // плавное доезжание приподнятой кнопки в слот после отпускания: id → оставшееся смещение в px
+    var settleTo by remember { mutableStateOf<Pair<String, Float>?>(null) }
     // отпускание после долгого нажатия/перетаскивания не считается нажатием
     var dragEndedAt by remember { mutableLongStateOf(0L) }
     val step = with(LocalDensity.current) { 42.dp.toPx() }
@@ -765,42 +800,69 @@ internal fun ToolbarPill(state: KeyboardState, actions: KeyboardActions, setting
         modifier = Modifier.fillMaxHeight().horizontalScroll(rememberScrollState()).widthIn(min = minWidth).padding(horizontal = 4.dp)
             .pointerInput(ids, toolbarLayout) {
                 if (toolbarLayout != null) return@pointerInput
-                detectDragGesturesAfterLongPress(
-                    onDragStart = start@{ at ->
-                        val used = order.size * step - gapPx
-                        val offset = max(0f, (size.width - used) / 2f)
-                        val i = ((at.x - offset) / step).toInt()
-                        dragging = order.getOrNull(i) ?: return@start
-                        dragDx = 0f
-                        actions.keyTick()
-                    },
-                    onDrag = drag@{ change, amount ->
-                        val id = dragging ?: return@drag
-                        change.consume()
-                        dragDx += amount.x
-                        val cur = order.indexOf(id)
-                        if (dragDx > step / 2f && cur in 0 until order.lastIndex) {
-                            order = order.toMutableList().also { java.util.Collections.swap(it, cur, cur + 1) }
-                            dragDx -= step
-                            actions.keyTick()
-                        } else if (dragDx < -step / 2f && cur > 0) {
-                            order = order.toMutableList().also { java.util.Collections.swap(it, cur, cur - 1) }
-                            dragDx += step
-                            actions.keyTick()
+                // переставлять можно сразу: короткое удержание (200 мс) поднимает кнопку вместо долгого нажатия.
+                // движение раньше удержания — прокрутка ряда, её не трогаем
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val dragStarted = withTimeoutOrNull(200L) {
+                        while (true) {
+                            val e = awaitPointerEvent()
+                            if (e.changes.none { it.pressed }) return@withTimeoutOrNull false
+                            // палец поехал или прокрутка забрала событие — это не перестановка, а прокрутка ряда
+                            val change = e.changes.firstOrNull { it.id == down.id } ?: continue
+                            if (change.isConsumed || change.positionChange() != Offset.Zero) return@withTimeoutOrNull false
                         }
-                    },
-                    onDragEnd = {
-                        if (dragging != null) Toolbar.save(context, order, hidden)
-                        dragging = null
-                        dragDx = 0f
-                        dragEndedAt = SystemClock.uptimeMillis()
-                    },
-                    onDragCancel = {
+                        @Suppress("UNREACHABLE_CODE") false
+                    } ?: true
+                    if (!dragStarted) return@awaitEachGesture
+                    // подъём кнопки: как в старом onDragStart
+                    val used = order.size * step - gapPx
+                    val offset = max(0f, (size.width - used) / 2f)
+                    val i = ((down.position.x - offset) / step).toInt()
+                    dragging = order.getOrNull(i) ?: return@awaitEachGesture
+                    dragDx = 0f
+                    nudges.clear()
+                    settleTo = null
+                    actions.keyTick()
+                    try {
+                        while (true) {
+                            val e = awaitPointerEvent()
+                            val change = e.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            val amount = change.positionChange()
+                            change.consume()
+                            val id = dragging ?: break
+                            dragDx += amount.x
+                            val cur = order.indexOf(id)
+                            if (dragDx > step / 2f && cur in 0 until order.lastIndex) {
+                                val neighbour = order[cur + 1]
+                                order = order.toMutableList().also { java.util.Collections.swap(it, cur, cur + 1) }
+                                dragDx -= step
+                                // сосед ушёл на слот влево: стартует со своей старой позиции и плавно доезжает
+                                nudges[neighbour] = step
+                                nudgeGen++
+                                actions.keyTick()
+                            } else if (dragDx < -step / 2f && cur > 0) {
+                                val neighbour = order[cur - 1]
+                                order = order.toMutableList().also { java.util.Collections.swap(it, cur, cur - 1) }
+                                dragDx += step
+                                // сосед ушёл на слот вправо: стартует со своей старой позиции и плавно доезжает
+                                nudges[neighbour] = -step
+                                nudgeGen++
+                                actions.keyTick()
+                            }
+                        }
+                    } finally {
+                        if (dragging != null) {
+                            Toolbar.save(context, order, hidden)
+                            // приподнятая кнопка не телепортируется в слот, а плавно доезжает
+                            settleTo = dragging?.let { it to dragDx }
+                        }
                         dragging = null
                         dragDx = 0f
                         dragEndedAt = SystemClock.uptimeMillis()
                     }
-                )
+                }
             },
         horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically
@@ -821,14 +883,43 @@ internal fun ToolbarPill(state: KeyboardState, actions: KeyboardActions, setting
                     else -> false
                 }
                 val isDrag = dragging == id
+                // подъём: лёгкое увеличение и тень нарастают пружинкой в момент срабатывания долгого нажатия
+                val lift by animateFloatAsState(
+                    if (isDrag) 1f else 0f,
+                    spring(dampingRatio = 0.6f, stiffness = 500f),
+                    label = "toolLift"
+                )
+                val shiftX = remember(id) { Animatable(0f) }
+                // соседи плавно освобождают слот, когда перетаскиваемая кнопка пересекает их середину
+                LaunchedEffect(nudgeGen) {
+                    val nudge = nudges[id] ?: return@LaunchedEffect
+                    shiftX.snapTo(nudge)
+                    shiftX.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 500f))
+                }
+                // после отпускания приподнятая кнопка доезжает до слота под пружинкой
+                val settleDx = settleTo?.takeIf { it.first == id }?.second ?: 0f
+                LaunchedEffect(settleDx, isDrag) {
+                    when {
+                        isDrag -> shiftX.snapTo(0f)
+                        settleDx != 0f -> {
+                            shiftX.snapTo(settleDx)
+                            shiftX.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 400f))
+                        }
+                    }
+                    if (!isDrag && settleTo?.first == id) settleTo = null
+                }
                 Box(
                     Modifier
                         .zIndex(if (isDrag) 1f else 0f)
                         .graphicsLayer {
-                            if (isDrag) {
-                                translationX = dragDx
-                                scaleX = 1.18f
-                                scaleY = 1.18f
+                            // dragDx читается в фазе отрисовки: палец ведёт кнопку без рекомпозиций ряда
+                            translationX = (if (isDrag) dragDx else 0f) + shiftX.value
+                            val s = 1f + 0.05f * lift
+                            scaleX = s
+                            scaleY = s
+                            if (lift > 0.01f) {
+                                shape = CircleShape
+                                shadowElevation = 20f * lift
                             }
                         }
                 ) {

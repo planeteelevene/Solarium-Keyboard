@@ -228,6 +228,8 @@ fun KeyboardRoot(
                 WindowInsets.tappableElement.getBottom(this).toDp() + baseGap,
                 cutout + baseGap
             )
+            // база без живого сдвига: живое значение нижней ручки читается только при измерении (см. liveBottomOffset),
+            // иначе каждая точка перетаскивания перестраивала бы всё окно целиком
             (reference + settings.bottomOffsetDp.dp).coerceAtLeast(cutout)
         }
         val overlapsNavigation = !floating && bottom < navigationBottom
@@ -272,7 +274,9 @@ fun KeyboardRoot(
                 Box(
                     Modifier.fillMaxWidth().onGloballyPositioned {
                         backdrop.coords = it
-                        if (it.size != rootSize) rootSize = it.size
+                        // в режиме размера размер меняется каждый кадр: запись в rootSize перестраивала
+                        // всю композицию на каждый кадр жеста — обновляем по финальному размеру после драга
+                        if (it.size != rootSize && !state.keyboardResizeMode) rootSize = it.size
                     }
                 ) {
                     if (skin != null && skin.hasBackground && blurDp == null && bgAlpha > 0.01f) {
@@ -299,6 +303,7 @@ fun KeyboardRoot(
                                 else Modifier.padding(horizontal = side)
                             )
                             .padding(bottom = bottom)
+                            .liveBottomOffset(state, settings.bottomOffsetDp)
                     ) {
                         val screenSettings = remember(settings, keyHeight) {
                             if (settings.keyHeightDp == keyHeight) settings else settings.copy(keyHeightDp = keyHeight)
@@ -495,7 +500,19 @@ internal fun KeyboardScreen(
     val numbers = settings.showNumberRow && !state.numberPad
     val rowWeight = letters + if (numbers) settings.numberRowScale else 0f
     val rowGaps = letters - if (numbers) 0 else 1
-    val bodyHeight = (settings.keyHeightDp * rowWeight + settings.rowSpacingDp * rowGaps).dp
+    LaunchedEffect(settings.keyHeightDp) {
+        val live = state.liveKeyHeightDp
+        if (live != null && kotlin.math.abs(live - settings.keyHeightDp) < 0.5f) {
+            state.liveKeyHeightDp = null
+        }
+    }
+    LaunchedEffect(settings.bottomOffsetDp) {
+        val live = state.liveBottomOffsetDp
+        if (live != null && kotlin.math.abs(live - settings.bottomOffsetDp) < 0.5f) {
+            state.liveBottomOffsetDp = null
+        }
+    }
+    // живая высота верхней ручки в композицию не попадает: база — из настроек, живая дельта — при измерении (liveKeyHeight)
     val trailColor = LocalSkin.current?.trail ?: palette.accent.copy(alpha = 0.85f)
     val density = LocalDensity.current
     SideEffect {
@@ -526,14 +543,31 @@ internal fun KeyboardScreen(
             palette.background,
             settings.cornerRadiusDp
         )
-        if (modScreen?.keys != false) Column(
-            modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter)
-                .then(if (modScreen?.panel != null) Modifier.onSizeChanged { keyAreaHeight = it.height } else Modifier)
-                .then(if (ModFx.layerActive) Modifier.modKeyboardLayer() else Modifier)
-                .padding(horizontal = settings.sidePaddingDp.dp, vertical = gap),
-            verticalArrangement = Arrangement.spacedBy(gap)
-        ) {
-            if (settings.editBar && !settings.landscape) EditBar(state, actions, palette)
+        if (modScreen?.keys != false) {
+            val resizing = state.keyboardResizeMode && panel == ActivePanel.KEYBOARD
+            // угол рамки = скругление верхних углов самой клавиатуры (Surface), чтобы контуры совпали
+            val resizeCorner = if (settings.showHeader) LocalSkin.current?.corner ?: 28f else 0f
+            // в режиме размера над клавиатурой есть запас: верхней ручке есть за что схватиться;
+            // рамка рисуется на внешнем контуре клавиатуры (по границе Surface), а не внутри контента,
+            // где она цепляла верхнюю панель инструментов
+            Box(
+                Modifier.align(Alignment.BottomCenter)
+                    .then(
+                        if (resizing) Modifier.border(
+                            2.dp, palette.accent,
+                            RoundedCornerShape(topStart = resizeCorner.dp, topEnd = resizeCorner.dp)
+                        ) else Modifier
+                    )
+                    .then(if (resizing) Modifier.padding(top = 16.dp) else Modifier)
+            ) {
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .then(if (modScreen?.panel != null) Modifier.onSizeChanged { keyAreaHeight = it.height } else Modifier)
+                    .then(if (ModFx.layerActive) Modifier.modKeyboardLayer() else Modifier)
+                    .padding(horizontal = settings.sidePaddingDp.dp, vertical = gap),
+                verticalArrangement = Arrangement.spacedBy(gap)
+            ) {
+            if (settings.editBar && !settings.landscape) EditBar(state, actions, settings, palette)
             // закреплённая панель функций — одна: если строку инструментов открыли в заголовке, вторая не нужна
             if (settings.pinnedTools && panel == ActivePanel.KEYBOARD && !state.toolbarOpen) {
                 Box(Modifier.fillMaxWidth().height((if (settings.landscape) settings.headerHeightDp - 8f else settings.headerHeightDp).dp), contentAlignment = Alignment.Center) {
@@ -550,7 +584,11 @@ internal fun KeyboardScreen(
             if (panel == ActivePanel.GIF_SEARCH) GifSearchBar(state, actions, palette, font)
             if (panel == ActivePanel.AI_WRITE || panel == ActivePanel.AI_PROMPT) AiWriteBar(state, actions, palette, font)
             if (panel == ActivePanel.SCRIPT_INPUT) ScriptInputBar(actions, palette, font)
-            Box(Modifier.fillMaxWidth().height(bodyHeight)) {
+            // разовый код подтверждения из уведомления: одна кнопка — вставить
+            if (panel == ActivePanel.KEYBOARD && settings.autoCodeDetect) {
+                OtpCapture.active?.let { code -> OtpCodeStrip(code, actions, palette, font) }
+            }
+            Box(Modifier.fillMaxWidth().liveKeyHeight(state, settings.keyHeightDp, rowWeight, settings.rowSpacingDp, rowGaps)) {
                 val targetBody = when (panel) {
                     ActivePanel.EMOJI, ActivePanel.GIF, ActivePanel.CLIPBOARD, ActivePanel.VOICE, ActivePanel.PLUGINS ->
                         KeyboardBody(panel)
@@ -586,12 +624,222 @@ internal fun KeyboardScreen(
                     PanelBody(targetBody, state, actions, voice, settings, palette, font, spec, popup, layer, glide)
                 }
             }
+            }
+            // плавающие кнопки и ручки режима размера поверх клавиатуры
+            if (resizing) KeyboardResizeOverlay(state, settings, palette)
+            }
         }
         GlideTrailLayer(glide, trailColor, settings.glideTrail)
         ScriptOverlayLayer()
         PopupLayer(popup, palette, font, spec.decor(settings), settings.animPopup, settings.pressAnimSpeed, settings.popupStyle)
         ScriptFrameTicker()
         ModFxTicker()
+    }
+}
+
+/** Диапазон высоты клавиш — тот же, что в настройках оформления и при чтении pref. */
+private const val RESIZE_KEY_HEIGHT_MIN = 32f
+private const val RESIZE_KEY_HEIGHT_MAX = 96f
+private const val RESIZE_KEY_HEIGHT_DEFAULT = 54f
+
+/**
+ * Живая высота тела клавиш при перетаскивании верхней ручки: значение читается только в фазе
+ * измерения, поэтому каждый кадр жеста пересчитывает раскладку, а не перестраивает дерево.
+ * Высота навязывается самому телу (ограничениями измерения), а не дополнителем под ним —
+ * клавиши масштабируются сразу, без пустой полосы снизу, и на отпускании ничего не «доезжает».
+ * Размер сообщаем валидный (≥ 0): Compose падает на отрицательном размере, а в кадре переразкладки
+ * окна тело может быть измерено нулевым.
+ */
+private fun Modifier.liveKeyHeight(
+    state: KeyboardState,
+    keyHeightDp: Float,
+    rowWeight: Float,
+    rowSpacingDp: Float,
+    rowGaps: Int,
+): Modifier =
+    layout { measurable, constraints ->
+        val live = state.liveKeyHeightDp
+        val h = (((live ?: keyHeightDp) * rowWeight + rowSpacingDp * rowGaps).dp.roundToPx()).coerceAtLeast(0)
+        val placeable = measurable.measure(constraints.copy(minHeight = h, maxHeight = h))
+        layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+
+/** Живой сдвиг нижней ручки: то же — только пересчёт раскладки, без recomposition. */
+private fun Modifier.liveBottomOffset(state: KeyboardState, baseDp: Float): Modifier =
+    layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        val extra = ((state.liveBottomOffsetDp ?: baseDp) - baseDp).dp.roundToPx()
+        layout(placeable.width, (placeable.height + extra).coerceAtLeast(0)) { placeable.place(0, 0) }
+    }
+
+/**
+ * Режим изменения размера в стиле Gboard: скруглённая рамка вокруг клавиатуры (рисуется на
+ * колонке), половинка-ручка на верхней кромке — высота, на нижней — вертикальное положение,
+ * и три плавные круглые кнопки над средней строкой: Reset, четырёхсторонняя ручка перемещения
+ * и Done. Сеток и перекрестий нет.
+ */
+@Composable
+private fun BoxScope.KeyboardResizeOverlay(
+    state: KeyboardState,
+    settings: KeyboardSettings,
+    palette: KeyPalette
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    fun resetAll() {
+        state.liveKeyHeightDp = RESIZE_KEY_HEIGHT_DEFAULT
+        state.liveBottomOffsetDp = DEFAULT_BOTTOM_OFFSET_DP
+        KeyboardPrefs.edit(context) {
+            putFloat("key_height_dp", RESIZE_KEY_HEIGHT_DEFAULT)
+            putFloat("bottom_offset_dp", DEFAULT_BOTTOM_OFFSET_DP)
+        }
+    }
+
+    // ручка на верхней кромке: в запасе сразу под рамкой, на самой верхней внешней кромке
+    Box(
+        Modifier.align(Alignment.TopCenter).size(width = 44.dp, height = 16.dp)
+            .background(palette.accent, RoundedCornerShape(8.dp))
+            // сырой жест без touch slop: высота следует с первого же движения пальца, pref — на отпускании
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var h = state.liveKeyHeightDp ?: settings.keyHeightDp
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            val dy = change.positionChange().y
+                            if (dy != 0f) {
+                                h = (h - dy / density.density).coerceIn(RESIZE_KEY_HEIGHT_MIN, RESIZE_KEY_HEIGHT_MAX)
+                                state.liveKeyHeightDp = h
+                            }
+                            change.consume()
+                        }
+                    } finally {
+                        KeyboardPrefs.edit(context) { putFloat("key_height_dp", h) }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(Icons.Rounded.UnfoldMore, null, tint = palette.onAccent, modifier = Modifier.size(13.dp))
+    }
+    // ручка на нижней кромке: тянет вертикальное положение клавиатуры (вниз — ниже)
+    Box(
+        Modifier.align(Alignment.BottomCenter).offset(y = 10.dp).size(width = 44.dp, height = 16.dp)
+            .background(palette.accent, RoundedCornerShape(8.dp))
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var o = state.liveBottomOffsetDp ?: settings.bottomOffsetDp
+                    try {
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            val dy = change.positionChange().y
+                            if (dy != 0f) {
+                                o = (o - dy / density.density).coerceIn(BOTTOM_OFFSET_RANGE.start, BOTTOM_OFFSET_RANGE.endInclusive)
+                                state.liveBottomOffsetDp = o
+                            }
+                            change.consume()
+                        }
+                    } finally {
+                        KeyboardPrefs.edit(context) { putFloat("bottom_offset_dp", o) }
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(Icons.Rounded.UnfoldMore, null, tint = palette.onAccent, modifier = Modifier.size(13.dp))
+    }
+    // три плавные кнопки над средней строкой
+    Row(
+        Modifier.align(Alignment.Center),
+        horizontalArrangement = Arrangement.spacedBy(22.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ResizeFab(palette.accent, palette.onAccent, Icons.Rounded.Refresh, "Reset") { resetAll() }
+        // четырёхсторонняя ручка: перетаскивание двигает клавиатуру по вертикали
+        Box(
+            Modifier.size(48.dp).clip(CircleShape).background(palette.func)
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var o = state.liveBottomOffsetDp ?: settings.bottomOffsetDp
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                val dy = change.positionChange().y
+                                if (dy != 0f) {
+                                    o = (o - dy / density.density).coerceIn(BOTTOM_OFFSET_RANGE.start, BOTTOM_OFFSET_RANGE.endInclusive)
+                                    state.liveBottomOffsetDp = o
+                                }
+                                change.consume()
+                            }
+                        } finally {
+                            KeyboardPrefs.edit(context) { putFloat("bottom_offset_dp", o) }
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.OpenWith, "Move", tint = palette.onFunc, modifier = Modifier.size(22.dp))
+        }
+        ResizeFab(palette.accent, palette.onAccent, Icons.Rounded.Check, "Done") {
+            state.keyboardResizeMode = false
+        }
+    }
+}
+
+/** Круглая плавающая кнопка режима размера (Reset / Done). */
+@Composable
+private fun RowScope.ResizeFab(background: Color, tint: Color, icon: ImageVector, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(52.dp).clip(CircleShape).background(background)
+            .clickable(onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, label, tint = tint, modifier = Modifier.size(24.dp))
+    }
+}
+
+/** Полоска с пойманным из уведомления кодом подтверждения: одна кнопка вставляет его в поле. */
+@Composable
+private fun OtpCodeStrip(code: String, actions: KeyboardActions, palette: KeyPalette, font: FontFamily) {
+    Row(
+        Modifier.fillMaxWidth().height(36.dp)
+            .background(palette.accentSoft.copy(alpha = 0.92f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Rounded.Password, null, tint = palette.onAccentSoft, modifier = Modifier.size(18.dp))
+        Text(tr("Код из уведомления"), color = palette.onAccentSoft, fontSize = 12.sp, fontFamily = font)
+        Text(code, color = palette.onAccentSoft, fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = font)
+        Spacer(Modifier.weight(1f))
+        Box(
+            Modifier.clip(CircleShape).background(palette.accent)
+                .clickable(onClickLabel = tr("Вставить")) {
+                    actions.commitText(code)
+                    OtpCapture.consume()
+                }
+                .padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            Text(
+                tr("Вставить"), color = palette.onAccent,
+                fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = font
+            )
+        }
+        Icon(
+            Icons.Rounded.Close, tr("Скрыть"), tint = palette.onAccentSoft,
+            modifier = Modifier.size(20.dp).clip(CircleShape)
+                .clickable(onClickLabel = tr("Скрыть")) { OtpCapture.dismiss() }
+                .padding(3.dp)
+        )
     }
 }
 
@@ -726,7 +974,7 @@ private fun PanelBody(
         ActivePanel.EMOJI -> EmojiPanel(state.emojiRecents, actions, settings, palette, font)
         ActivePanel.GIF -> GifPanel(state, actions, settings, palette, font)
         ActivePanel.CLIPBOARD -> ClipboardPanel(state, actions, settings, palette, font)
-        ActivePanel.VOICE -> VoicePanel(state, actions, voice, palette, font, spec)
+        ActivePanel.VOICE -> VoicePanel(state, actions, voice, settings, palette, font, spec)
         ActivePanel.PLUGINS -> PluginsPanel(state, actions, palette, font)
         else -> target.language?.let { lang ->
             KeyArea(target.page, state, lang, actions, settings, palette, font, popup, layer, glide,

@@ -319,7 +319,6 @@ internal val ES_STRINGS: Map<String, String> = hashMapOf(
     "Свои слова" to "Palabras propias",
     "Словарь пользователя" to "Diccionario de usuario",
     "Диакритика" to "Diacríticos",
-    "Например: você ação coração" to "Por ejemplo: você ação coração",
     "Добавлено слов: {0}" to "Palabras añadidas: {0}",
     "Нечего добавлять" to "Nada que añadir",
     "Слова: {0}" to "Palabras: {0}",

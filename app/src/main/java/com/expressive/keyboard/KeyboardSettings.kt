@@ -151,7 +151,7 @@ enum class HapticMode(val id: String, val title: String) {
 
 internal val BOTTOM_OFFSET_RANGE = -80f..64f
 internal const val BOTTOM_OFFSET_BASE_GAP_DP = 16f
-private const val DEFAULT_BOTTOM_OFFSET_DP = -12f
+internal const val DEFAULT_BOTTOM_OFFSET_DP = -12f
 
 @Immutable
 data class KeyboardSettings(
@@ -243,6 +243,8 @@ data class KeyboardSettings(
     val showMicButton: Boolean = true,
     /** Что делает правая кнопка верхней панели: VOICE (микрофон), EMOJI, CLIPBOARD, TRANSLATE, GIF, UNDO, HIDE. */
     val micAction: String = "VOICE",
+    /** Stop speech recognition after one phrase; false keeps it running until manually stopped. */
+    val voiceAutoStop: Boolean = false,
     /** Окно удержания: SHAPE — волнистые фигуры, CIRCLE, BOX — скруглённые квадраты, PANEL — одна панель со всеми символами. */
     val popupStyle: String = "SHAPE",
     /** Свои символы при удержании (JSON: клавиша → символы), см. UserVariants. */
@@ -347,13 +349,15 @@ data class KeyboardSettings(
     /** Настройки тем: JSON { "id темы": { "id настройки": значение } }. */
     val skinOptions: String = "",
     // --- языки и подсказки ---
-    val languages: String = "ru,en",              // включённые языки по порядку
+    val languages: String = "en-gb",              // enabled languages in order
     val autoCorrectStrength: String = "NORMAL",   // SAFE — только уверенные исправления | NORMAL — как Gboard
     val dictAutoDownload: Boolean = true,         // скачивать словарь языка при включении
     val punctuationKeys: Boolean = true,          // «,» и «.» по бокам пробела, как в Gboard
     val spaceLeftKey: String = "",                // своя клавиша слева от пробела на буквах: "" — нет
     val spaceRightKey: String = "",               // …и справа
     val systemSpellcheck: Boolean = true,         // спрашивать системную проверку правописания (Gboard, Samsung)
+    /** Ловить коды подтверждения из уведомлений и предлагать чипом на клавиатуре. */
+    val autoCodeDetect: Boolean = true,
     val smartPunctuation: Boolean = true,         // «слово ,» → «слово,»
     /** Пробел сам ставится после запятой, «!», «?», «;» и «:» за словом. */
     val autoSpacePunct: Boolean = true,
@@ -381,6 +385,8 @@ data class KeyboardSettings(
     // --- панель инструментов ---
     val toolbarOrder: String = "",
     val toolbarHidden: String = "",
+    val editBarOrder: String = "",
+    val editBarHidden: String = "home,end",
     /** Свои места клавиш: JSON «раскладка → порядок символьных клавиш». */
     val userLayouts: String = "",
     // --- эмодзи ---
@@ -391,7 +397,7 @@ data class KeyboardSettings(
     /** После вставки эмодзи клавиатура сразу возвращается к буквам, как в Gboard. */
     val emojiReturnToKeyboard: Boolean = false,
     // --- интерфейс ---
-    val appLanguage: String = "SYSTEM",           // SYSTEM | ru | en
+    val appLanguage: String = "en",
     val designStyle: String = "EXPRESSIVE",
     /** Сколько выразительных форм: FULL, ACCENTS или NONE (см. ShapeAmount). */
     val shapeAmount: String = ShapeAmount.FULL,
@@ -400,6 +406,8 @@ data class KeyboardSettings(
 ) {
     val toolbarOrderList: List<String> get() = toolbarOrder.split(',').filter { it.isNotBlank() }
     val toolbarHiddenSet: Set<String> get() = toolbarHidden.split(',').filter { it.isNotBlank() }.toSet()
+    val editBarOrderList: List<String> get() = editBarOrder.split(',').filter { it.isNotBlank() }
+    val editBarHiddenSet: Set<String> get() = editBarHidden.split(',').filter { it.isNotBlank() }.toSet()
     val userLayoutMap: Map<String, List<String>> by lazy { UserLayouts.parse(userLayouts) }
 
     val hasBackgroundImage: Boolean get() = bgImageVersion != 0L
@@ -589,7 +597,7 @@ object KeyboardPrefs {
             bgBlurDp = p.getFloat("bg_blur_dp", 0f).coerceIn(0f, 24f),
             staticPhotoBlur = p.getBoolean("static_photo_blur", false),
             dynamicShadows = p.getBoolean("dynamic_shadows", false),
-            keyLabelScale = p.getFloat("key_label_scale", 1f).coerceIn(0.7f, 1.4f),
+            keyLabelScale = p.getFloat("key_label_scale", 1f).coerceIn(0.7f, 2f),
             fontWeight = p.getInt("font_weight", 700).coerceIn(300, 900),
             showHints = p.getBoolean("show_hints", true),
             sidePaddingDp = p.getFloat("side_padding_dp", 6f).coerceIn(0f, 32f),
@@ -610,6 +618,7 @@ object KeyboardPrefs {
             inlineCalculator = p.getBoolean("inline_calculator", true),
             showMicButton = p.getBoolean("show_mic_button", true),
             micAction = p.getString("mic_action", "VOICE") ?: "VOICE",
+            voiceAutoStop = p.getBoolean("voice_auto_stop", false),
             popupStyle = p.getString("popup_style", "SHAPE") ?: "SHAPE",
             keyVariants = (p.getString(UserVariants.PREF, "") ?: "").also { UserVariants.update(it) },
             suggestionsFullWidth = p.getBoolean("suggestions_full_width", false),
@@ -687,13 +696,17 @@ object KeyboardPrefs {
             incognito = p.getBoolean("incognito", false),
             skinPlugin = p.getString("skin_plugin", "") ?: "",
             skinOptions = p.getString("skin_options", "") ?: "",
-            languages = p.getString("languages", "ru,en")?.ifBlank { "ru,en" } ?: "ru,en",
+            languages = (p.getString("languages", "en-gb")?.ifBlank { "en-gb" } ?: "en-gb")
+                .split(',').map { it.trim() }.filter { it.isNotEmpty() && !it.equals("ru", true) }
+                .map { if (it.equals("en", true)) "en-gb" else it }.distinct()
+                .let { ids -> if (ids.any { it.startsWith("en", true) }) ids.joinToString(",") else (listOf("en-gb") + ids).joinToString(",") },
             autoCorrectStrength = p.getString("auto_correct_strength", "NORMAL") ?: "NORMAL",
             dictAutoDownload = p.getBoolean("dict_auto_download", true),
             punctuationKeys = p.getBoolean("punctuation_keys", true),
             spaceLeftKey = p.getString("space_left_key", "") ?: "",
             spaceRightKey = p.getString("space_right_key", "") ?: "",
             systemSpellcheck = p.getBoolean("system_spellcheck", true),
+            autoCodeDetect = p.getBoolean("auto_code_detect", true),
             smartPunctuation = p.getBoolean("smart_punctuation", true),
             autoSpacePunct = p.getBoolean("auto_space_punct", true),
             dashMerge = p.getBoolean("dash_merge", true),
@@ -709,12 +722,14 @@ object KeyboardPrefs {
             translateTarget = p.getString("translate_target", "en") ?: "en",
             toolbarOrder = p.getString("toolbar_order", "") ?: "",
             toolbarHidden = p.getString("toolbar_hidden", "") ?: "",
+            editBarOrder = p.getString("edit_bar_order", "") ?: "",
+            editBarHidden = p.getString("edit_bar_hidden", "home,end") ?: "",
             userLayouts = p.getString("user_layouts", "") ?: "",
             emojiFontVersion = p.getLong("emoji_font_version", 0L),
             emojiStyle = p.getString("emoji_style", null) ?: if (p.getLong("emoji_font_version", 0L) != 0L) "CUSTOM" else "SYSTEM",
             emojiSizeDp = p.getFloat("emoji_size_dp", 32f).takeIf { it.isFinite() }?.coerceIn(24f, 56f) ?: 32f,
             emojiReturnToKeyboard = p.getBoolean("emoji_return_keyboard", false),
-            appLanguage = p.getString("app_language", null).let { if (it == "ru" || it == "en") it else "SYSTEM" },
+            appLanguage = "en",
             designStyle = p.getString("design_style", "EXPRESSIVE") ?: "EXPRESSIVE",
             shapeAmount = p.getString("shape_amount", ShapeAmount.FULL) ?: ShapeAmount.FULL
         )
@@ -750,14 +765,14 @@ object KeyboardPrefs {
         listOf(
             "show_number_row", "show_key_borders", "key_preview", "key_background", "emoji_return_keyboard", "auto_capitalize", "auto_correct_enabled",
             "double_space_period", "haptics_enabled", "vibrate_on_release", "strong_special_keys", "sound_enabled",
-            "show_hints", "show_header", "number_pad", "floating_keyboard", "liquid_glass", "glass_merge", "myanmar_visual", "show_suggestions", "inline_calculator", "enter_hold_send", "show_mic_button", "suggestions_full_width", "show_emoji_key", "show_globe_key", "panel_animations",
+            "show_hints", "show_header", "number_pad", "floating_keyboard", "liquid_glass", "glass_merge", "myanmar_visual", "show_suggestions", "inline_calculator", "enter_hold_send", "show_mic_button", "voice_auto_stop", "suggestions_full_width", "show_emoji_key", "show_globe_key", "panel_animations",
             "backspace_swipe", "fast_backspace_repeat", "swipe_down_hide", "clipboard_history", "clipboard_space_after_paste", "clipboard_pinned_top", "clipboard_hide_on_type", "classic_settings_ui", "show_keyboard_preview", "instant_input", "glide_typing", "glide_trail", "swipe_up_hint",
             "space_long_press", "auto_pair", "incognito", "dict_auto_download", "punctuation_keys", "smart_punctuation", "static_photo_blur", "dynamic_shadows",
-            "system_spellcheck", "edit_bar", "auto_space_punct", "eco_mode", "eco_press", "eco_panels", "eco_blur", "eco_trail", "eco_preview", "eco_haptics", "eco_sound", "eco_suggestions", "dash_merge", "clip_screenshots", "correct_everywhere", "dynamic_zones", "ai_voice_cleanup", "tools_button", "pinned_tools", "landscape_split"
+            "system_spellcheck", "edit_bar", "auto_space_punct", "auto_code_detect", "eco_mode", "eco_press", "eco_panels", "eco_blur", "eco_trail", "eco_preview", "eco_haptics", "eco_sound", "eco_suggestions", "dash_merge", "clip_screenshots", "correct_everywhere", "dynamic_zones", "ai_voice_cleanup", "tools_button", "pinned_tools", "landscape_split"
         ).forEach { put(it, 'b') }
         listOf(
             "theme_mode", "accent_shape_preset", "haptic_mode", "font_style", "color_source", "one_handed", "space_swipe", "space_swipe_vertical", "clipboard_offer_position", "clipboard_compact_offer", "photo_fit",
-            "eco_when", "globe_long_press", "tools_long_press", "window_blur", "hold_mode", "ai_provider", "space_long_action", "languages", "auto_correct_strength", "translate_target", "gemini_model", "anthropic_model", "openai_model", "groq_model", "openrouter_model", "toolbar_order", "toolbar_hidden", "user_layouts",
+            "eco_when", "globe_long_press", "tools_long_press", "window_blur", "hold_mode", "ai_provider", "space_long_action", "languages", "auto_correct_strength", "translate_target", "gemini_model", "anthropic_model", "openai_model", "groq_model", "openrouter_model", "toolbar_order", "toolbar_hidden", "edit_bar_order", "edit_bar_hidden", "user_layouts",
             "space_left_key", "space_right_key", "mic_action", "popup_style", "key_variants", "sound_style", "emoji_style", "clipboard_keep", "app_language", "design_style", "shape_amount", "skin_options", "anim_press", "anim_popup", "anim_panel", "custom_anims", "lang_layouts"
         ).forEach { put(it, 's') }
     }

@@ -683,12 +683,25 @@ object WordPredictorEngine {
         "wouldnt" to "wouldn't", "hasnt" to "hasn't", "havent" to "haven't", "hadnt" to "hadn't",
         "im" to "I'm", "ive" to "I've", "youre" to "you're", "youve" to "you've",
         "theyre" to "they're", "thats" to "that's", "whats" to "what's", "heres" to "here's",
-        "theres" to "there's", "lets" to "let's", "definately" to "definitely",
+        "theres" to "there's", "lets" to "let's",
+        "hes" to "he's", "hed" to "he'd", "shes" to "she's", "itll" to "it'll",
+        "youll" to "you'll", "youd" to "you'd", "theyve" to "they've", "theyll" to "they'll",
+        "theyd" to "they'd", "whos" to "who's", "wheres" to "where's", "whens" to "when's",
+        "whys" to "why's", "hows" to "how's", "mustnt" to "mustn't", "neednt" to "needn't",
+        "shant" to "shan't", "aint" to "ain't", "oclock" to "o'clock", "yall" to "y'all", "definately" to "definitely",
         "seperate" to "separate", "occured" to "occurred", "untill" to "until",
         "wierd" to "weird", "beleive" to "believe", "goverment" to "government",
         "alot" to "a lot", "thankyou" to "thank you", "goodnight" to "good night",
         "goodmorning" to "good morning", "ofcourse" to "of course", "rightnow" to "right now",
         "atleast" to "at least", "aswell" to "as well", "incase" to "in case", "infront" to "in front"
+    )
+
+    /**
+     * Сокращения, у которых строчная форма — обычное слово («ill», «id»): исправляем только набранное
+     * с заглавной буквы — там это точно сокращение, а «ill» и «id» не трогаем.
+     */
+    private val enCasedTypos = mapOf(
+        "ill" to "I'll", "id" to "I'd"
     )
 
     private fun isCyrillic(c: Char): Boolean = c in 'а'..'я' || c == 'ё'
@@ -719,6 +732,7 @@ object WordPredictorEngine {
                 parseInto(wordsRaw, userWords)
                 parseInto(bigramsRaw, userBigrams)
                 parseInto(data.getString(KEY_TRIGRAMS, null), userTrigrams)
+                myShortcuts = readMyShortcuts(app)
                 // привычки меняются: раз в 30 дней счётчики вдвое меньше, старое уступает недавнему
                 val day = System.currentTimeMillis() / 86_400_000L
                 val last = data.getLong(KEY_DECAY_DAY, 0L)
@@ -741,6 +755,10 @@ object WordPredictorEngine {
     @Volatile private var personal: Set<String> = emptySet()
     /** Сокращения из личного словаря: "омв" → "on my way". */
     @Volatile var personalShortcuts: Map<String, String> = emptyMap()
+        private set
+
+    /** Пользовательские сокращения из настроек клавиатуры: «омв» → «on my way». Общие для всех языков. */
+    @Volatile var myShortcuts: Map<String, String> = emptyMap()
         private set
     @Volatile private var personalLoadedAt = 0L
 
@@ -939,6 +957,48 @@ object WordPredictorEngine {
         val json = JSONObject()
         for ((k, v) in map) if (v.isNotEmpty()) json.put(k, org.json.JSONArray(v))
         context.applicationContext.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE).edit().putString(KEY_MY_WORDS, json.toString()).apply()
+    }
+
+    private const val KEY_MY_SHORTCUTS = "my_shortcuts"
+
+    /** Пользовательские сокращения: «сокращение» → «полный текст» («омв» → «on my way»). */
+    fun readMyShortcuts(context: Context): Map<String, String> = runCatching {
+        val raw = context.applicationContext.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE).getString(KEY_MY_SHORTCUTS, null)
+            ?: return@runCatching emptyMap()
+        val json = JSONObject(raw)
+        json.keys().asSequence().mapNotNull { k ->
+            val v = json.optString(k)
+            if (v.isEmpty()) null else k to v
+        }.toMap()
+    }.getOrDefault(emptyMap())
+
+    private fun writeMyShortcuts(context: Context, map: Map<String, String>) {
+        val json = JSONObject()
+        for ((k, v) in map) json.put(k, v)
+        context.applicationContext.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE).edit().putString(KEY_MY_SHORTCUTS, json.toString()).apply()
+    }
+
+    /** Добавляет или обновляет сокращение. Сокращение — одно слово без пробелов, полный текст — любой. */
+    fun addMyShortcut(context: Context, shortcut: String, phrase: String): Boolean {
+        val s = shortcut.trim().lowercase()
+        val p = phrase.trim()
+        if (s.isEmpty() || p.isEmpty() || s.any { it.isWhitespace() }) return false
+        val app = context.applicationContext
+        appContext = appContext ?: app
+        val all = readMyShortcuts(app).toMutableMap()
+        all[s] = p
+        writeMyShortcuts(app, all)
+        myShortcuts = all
+        return true
+    }
+
+    fun removeMyShortcut(context: Context, shortcut: String) {
+        val app = context.applicationContext
+        val all = readMyShortcuts(app).toMutableMap()
+        if (all.remove(shortcut.trim().lowercase()) != null) {
+            writeMyShortcuts(app, all)
+            myShortcuts = all
+        }
     }
 
     /**
@@ -1442,17 +1502,17 @@ object WordPredictorEngine {
         @JvmField var sigmaX = 0.33f
         @JvmField var sigmaY = 0.25f
         @JvmField var subFar = 9.4f
-        @JvmField var subNear = 2.8f
+        @JvmField var subNear = 2.5f
         @JvmField var subSound = 4.0f
         @JvmField var subAccent = 0.9f
         @JvmField var subMin = 0.25f
         @JvmField var del = 6.0f
         @JvmField var delDouble = 3.4f
-        @JvmField var delNeighbor = 5.0f
+        @JvmField var delNeighbor = 4.4f
         @JvmField var ins = 3.5f
         @JvmField var insDouble = 2.0f
-        @JvmField var insSoft = 3.5f
-        @JvmField var swap = 3.2f
+        @JvmField var insSoft = 3.0f
+        @JvmField var swap = 2.7f
         /** Вес редкости слова: ln(1 + место в частотном списке / lmK). */
         @JvmField var lmScale = 1.12f
         @JvmField var lmK = 20f
@@ -1579,6 +1639,28 @@ object WordPredictorEngine {
         }
         return prev[m]
     }
+
+    /** UK spellings get a small ranking advantage; valid US spellings remain accepted as typed. */
+    private val enGbSpellings = mapOf(
+        "color" to "colour", "colors" to "colours", "colorful" to "colourful", "colorless" to "colourless",
+        "colored" to "coloured", "coloring" to "colouring", "center" to "centre", "centers" to "centres",
+        "centered" to "centred", "favorite" to "favourite", "favorites" to "favourites",
+        "organize" to "organise", "organizes" to "organises", "organized" to "organised",
+        "organizing" to "organising", "organization" to "organisation", "organizations" to "organisations",
+        "realize" to "realise", "realizes" to "realises", "realized" to "realised", "realizing" to "realising",
+        "analyze" to "analyse", "analyzes" to "analyses", "analyzed" to "analysed", "analyzing" to "analysing",
+        "defense" to "defence", "offense" to "offence", "gray" to "grey"
+    )
+
+    private fun regionalBias(lang: KeyboardLanguage, word: String): Float = when {
+        lang.id != "en-gb" -> 0f
+        word in enGbSpellings -> 0.9f
+        word in enGbSpellings.values -> -0.2f
+        else -> 0f
+    }
+
+    private fun regionalAlternative(word: String, lang: KeyboardLanguage): String? =
+        if (lang.id == "en-gb") enGbSpellings[word] else null
 
     /** Редкость слова: −ln частоты по закону Ципфа, с точностью до константы. */
     private fun freqCost(rank: Int): Float = Typo.lmScale * kotlin.math.ln(1f + rank / Typo.lmK)
@@ -1734,7 +1816,7 @@ object WordPredictorEngine {
             if (abs(w.length - lower.length) > maxLenDiff || w == lower) continue
             val cost = editCost(lang, lower, w, maxCost, touches)
             if (cost > maxCost) continue
-            val score = cost + freqCost(i) - userBonus(lang, w) - contextBonus(lang, p, w)
+            val score = cost + freqCost(i) + regionalBias(lang, w) - userBonus(lang, w) - contextBonus(lang, p, w)
             best += Candidate(w, cost, score, i)
         }
         best.sortBy { it.score }
@@ -1888,7 +1970,7 @@ object WordPredictorEngine {
             if (cost > maxCost) continue
             for ((w, r) in listOf(w1 to r1, w2 to r2)) {
                 if (w == null) continue
-                val score = cost + Typo.fuzzyExtra + freqCost(r) - userBonus(lang, w) - contextBonus(lang, prev, w)
+                val score = cost + Typo.fuzzyExtra + freqCost(r) + regionalBias(lang, w) - userBonus(lang, w) - contextBonus(lang, prev, w)
                 val old = best[w]
                 if (old == null || score < old.score) best[w] = Candidate(w, cost, score, r)
             }
@@ -1990,10 +2072,10 @@ object WordPredictorEngine {
     }
 
     /** Исправление из таблицы частых ошибок (встроенной и из словаря языка). */
-    private fun typoFix(lang: KeyboardLanguage, lower: String): String? {
+    private fun typoFix(lang: KeyboardLanguage, lower: String, cap: Boolean = false): String? {
         val fix = when (lang.baseId) {
             "ru" -> ruTypos[lower]
-            "en" -> enTypos[lower]
+            "en" -> enTypos[lower] ?: if (cap) enCasedTypos[lower] else null
             else -> null
         } ?: dictFor(lang)?.typos?.get(lower) ?: return null
         if (learned(lang, lower) || isPersonal(lang, lower)) return null
@@ -2020,15 +2102,19 @@ object WordPredictorEngine {
         val t = touches?.takeIf { it.size == clean.length }
         val prev = previous.trim().lowercase()
         // частая ошибка написания («пожалуста», «извени») — сразу, если вы сами так не пишете
-        val fix = typoFix(lang, lower)
+        val fix = typoFix(lang, lower, clean.first().isUpperCase())
             ?: if (isKnown(lower, lang)) rareWordFix(lower, lang, strength, prev, t) ?: realWordFix(lower, lang, strength, prev, t)
             else correctionLower(lower, lang, strength, prev, t)
         fix ?: return null
         return applyCase(properCase(lang, fix), clean.first().isUpperCase(), clean.length > 1 && clean.all { it.isUpperCase() })
     }
 
-    private fun properCase(lang: KeyboardLanguage, w: String): String =
-        if (w in (dictFor(lang)?.names ?: emptySet())) w.replaceFirstChar { it.uppercase() } else w
+    private fun properCase(lang: KeyboardLanguage, w: String): String {
+        val d = dictFor(lang) ?: return w
+        // слово из «Моего словаря» подсказывается так, как его записали («анна» → «Анна»)
+        d.mine[w]?.let { return it }
+        return if (w in d.names) w.replaceFirstChar { it.uppercase() } else w
+    }
 
     /**
      * Слово есть в словаре, но после предыдущего не встречается, а соседнее по клавишам — обычное продолжение
@@ -2096,7 +2182,7 @@ object WordPredictorEngine {
         // слово другой письменности (английское на русской раскладке) системная проверка этого языка не поймёт
         if (!lang.keyPositions.containsKey(lower[0])) return own
         if (isRejected(uKey(lang, lower)) || learned(lang, lower) || isPersonal(lang, lower)) return own
-        if (typoFix(lang, lower) != null) return own
+        if (typoFix(lang, lower, clean.first().isUpperCase()) != null) return own
         if ((systemMisses[lang.id]?.size ?: 0) >= 3) return own
         if ((systemFalsePositives[lang.id]?.size ?: 0) >= 3) return own
         if (!sys.typo) {
@@ -2198,6 +2284,7 @@ object WordPredictorEngine {
             }
         }
         if (prev.isNotEmpty()) for (e in scored.entries) e.setValue(e.value - Typo.ctxCompletion * contextBonus(lang, prev, e.key))
+        for (e in scored.entries) e.setValue(e.value + regionalBias(lang, e.key))
         return scored.entries.sortedBy { it.value }.take(limit).map { properCase(lang, it.key) }
     }
 
@@ -2265,7 +2352,7 @@ object WordPredictorEngine {
             val d = dictFor(lang)
             fun unified(w: String): Float {
                 val l = w.lowercase()
-                return freqCost(d?.rankOf(l)?.takeIf { it >= 0 } ?: 200_000) - userBonus(lang, l) - contextBonus(lang, prevLower, l)
+                return freqCost(d?.rankOf(l)?.takeIf { it >= 0 } ?: 200_000) + regionalBias(lang, l) - userBonus(lang, l) - contextBonus(lang, prevLower, l)
             }
             val out = ArrayList<String>(3)
             var e = 0
@@ -2291,11 +2378,15 @@ object WordPredictorEngine {
                 SuggestionChipModel(clean, clean, isPrimary = true, isKeepExact = true),
                 (sysAlt.getOrNull(1) ?: comps.firstOrNull())?.let { SuggestionChipModel(it, it) } ?: SuggestionChipModel.EMPTY
             )
-            known -> listOf(
-                comps.getOrNull(0)?.let { SuggestionChipModel(it, it) } ?: SuggestionChipModel.EMPTY,
-                SuggestionChipModel(clean, clean, isPrimary = true, isKeepExact = true),
-                comps.getOrNull(1)?.let { SuggestionChipModel(it, it) } ?: SuggestionChipModel.EMPTY
-            )
+            known -> {
+                val regional = regionalAlternative(lower, lang)?.let { applyCase(it, cap, allCaps) }
+                listOf(
+                    (regional ?: comps.getOrNull(0))?.let { SuggestionChipModel(it, it) } ?: SuggestionChipModel.EMPTY,
+                    SuggestionChipModel(clean, clean, isPrimary = true, isKeepExact = true),
+                    (if (regional != null) comps.getOrNull(0) else comps.getOrNull(1))
+                        ?.let { SuggestionChipModel(it, it) } ?: SuggestionChipModel.EMPTY
+                )
+            }
             comps.isNotEmpty() -> listOf(
                 SuggestionChipModel("«$clean»", clean, isKeepExact = true),
                 SuggestionChipModel(comps[0], comps[0], isPrimary = true),

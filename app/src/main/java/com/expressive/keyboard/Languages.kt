@@ -148,12 +148,11 @@ object Languages {
     private const val RU_ROWS_3 = "ячсмитьбю"
 
     val RU = L("ru", "RU", "Русский", "Русский", "ru-RU", listOf(RU_ROWS_1, RU_ROWS_2, RU_ROWS_3), dict = "ru")
-    val EN = L("en", "EN", "English", "Английский", "en-US", QWERTY, dict = "en")
+    val EN = L("en-gb", "GBR", "English (UK)", "English (UK)", "en-GB", QWERTY, dict = "en")
 
     val builtIn: List<KeyboardLanguage> = listOf(
-        RU, EN,
-        // варианты английского: та же раскладка и словарь, свой язык голосового ввода и перевода
-        L("en-gb", "GBR", "English (UK)", "Английский (Великобритания)", "en-GB", QWERTY, dict = "en"),
+        EN,
+        // English regional variants use the same layout and dictionary, with their own speech locale.
         L("en-au", "AUS", "English (AU)", "Английский (Австралия)", "en-AU", QWERTY, dict = "en"),
         L("en-ca", "CAN", "English (CA)", "Английский (Канада)", "en-CA", QWERTY, dict = "en"),
         L("en-in", "IND", "English (IN)", "Английский (Индия)", "en-IN", QWERTY, dict = "en"),
@@ -485,15 +484,25 @@ object Languages {
 
     val all: List<KeyboardLanguage> get() = builtIn + extra.filter { e -> builtIn.none { it.id == e.id } }
 
-    fun byId(id: String): KeyboardLanguage? = (extra.firstOrNull { it.id == id } ?: builtIn.firstOrNull { it.id == id })?.let(::withUser)
+    fun byId(id: String): KeyboardLanguage? =
+        (extra.firstOrNull { it.id == id } ?: builtIn.firstOrNull { it.id == id } ?: if (id == "en") EN else null)?.let(::withUser)
 
-    /** Язык без своей раскладки — как он задан в приложении или плагине. */
-    fun original(id: String): KeyboardLanguage? = extra.firstOrNull { it.id == id } ?: builtIn.firstOrNull { it.id == id }
+    /** Returns the unmodified layout declared by the app or a plugin. */
+    fun original(id: String): KeyboardLanguage? =
+        extra.firstOrNull { it.id == id } ?: builtIn.firstOrNull { it.id == id } ?: if (id == "en") EN else null
 
     fun enabled(settings: KeyboardSettings): List<KeyboardLanguage> {
         applyUserLayouts(settings.langLayouts)
-        return settings.languages.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct().mapNotNull(::byId)
-            .ifEmpty { listOf(RU, EN).map(::withUser) }
+        val selected = settings.languages.split(',')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.equals("ru", ignoreCase = true) }
+            .distinct()
+            .mapNotNull(::byId)
+        return (selected.ifEmpty { listOf(EN).map(::withUser) })
+            .let { languages ->
+                if (languages.any { it.baseId == "en" }) languages.sortedBy { if (it.baseId == "en") 0 else 1 }
+                else listOf(withUser(EN)) + languages
+            }
     }
 
     // ------------------------------------------------------------------ свои раскладки

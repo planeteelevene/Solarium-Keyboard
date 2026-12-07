@@ -585,7 +585,7 @@ object AiFix {
     private fun languageTool(text: String, lang: String): String {
         val l = when (lang) {
             "", "auto" -> "auto"
-            "en" -> "en-US"
+            "en" -> "en-GB"
             "de" -> "de-DE"
             "pt" -> "pt-BR"
             "ru" -> "ru-RU"

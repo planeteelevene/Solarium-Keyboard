@@ -15,19 +15,11 @@ object I18n {
     var lang by mutableStateOf(systemLang())
         private set
 
-    private fun systemLang(): String = when (Locale.getDefault().language) {
-        "ru", "uk", "be", "kk", "ky", "tg", "tt", "ba", "uz" -> "ru"
-        "es" -> "es"
-        else -> "en"
-    }
+    private fun systemLang(): String = "en"
 
-    /** setting: SYSTEM, ru или en. */
+    /** The app interface uses British English. */
     fun apply(setting: String) {
-        val next = when (setting) {
-            "ru", "en" -> setting
-            else -> systemLang()
-        }
-        if (next != lang) lang = next
+        if (lang != "en") lang = "en"
     }
 
     /** Не русский: английский и испанский (для испанского недостающие строки берутся из английского). */
@@ -88,8 +80,10 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     // разделы
     "Тема и шрифт" to "Theme & font",
     "Светлая или тёмная тема, форма акцентов, шрифт, анимации" to "Light or dark theme, accent shape, font, animations",
-    "Цвета и фон" to "Colors & background",
-    "Свой цвет, цвета клавиш, прозрачность, картинка под клавишами" to "Your own color, key colors, transparency, background picture",
+    "Цвета" to "Colours",
+    "Палитра Material You и цвета клавиш" to "Material You palette and key colours",
+    "Цвета и фон" to "Colours & background",
+    "Свой цвет, цвета клавиш, прозрачность, картинка под клавишами" to "Your own colour, key colours, transparency, background picture",
     "Размер и кнопки" to "Size & buttons",
     "Высота клавиш, ряд цифр, кнопки у пробела, режим одной руки" to "Key height, number row, keys next to space, one-handed mode",
     "Эмодзи и иконки" to "Emoji & icons",
@@ -142,9 +136,9 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Аа" to "Aa",
     // дизайны
     "Волнистые «печеньки» и морфинг формы" to "Wavy “cookie” shapes and shape morphing",
-    "Как Gboard: цвета Material You, строгие клавиши, подсказки текстом" to "Like Gboard: Material You colors, clean keys, text suggestions",
+    "Как Gboard: цвета Material You, строгие клавиши, подсказки текстом" to "Like Gboard: Material You colours, clean keys, text suggestions",
     "Прозрачное стекло с преломлением и бликами, светлое и тёмное" to "Clear glass with refraction and highlights, light and dark",
-    "Белые клавиши на сером, синий Enter — привычно и спокойно" to "White keys on gray, blue Enter — familiar and calm",
+    "Белые клавиши на сером, синий Enter — привычно и спокойно" to "White keys on grey, blue Enter — familiar and calm",
     "Почти чёрный фон, тонкие светящиеся контуры" to "Near-black background, thin glowing outlines",
     "Мягкие выпуклые клавиши из материала фона" to "Soft raised keys made of the background material",
     // тема и шрифт
@@ -217,16 +211,16 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Сердце" to "Heart",
     "Круг" to "Circle",
     // цвета
-    "Источник цвета" to "Color source",
+    "Источник цвета" to "Colour source",
     "Палитра Material You" to "Material You palette",
-    "Вся тема строится из выбранного цвета" to "The whole theme is built from the chosen color",
-    "Цвета берутся из обоев (Monet)" to "Colors come from the wallpaper (Monet)",
+    "Вся тема строится из выбранного цвета" to "The whole theme is built from the chosen colour",
+    "Цвета берутся из обоев (Monet)" to "Colours come from the wallpaper (Monet)",
     "Monet доступен с Android 12 — используется базовая палитра" to "Monet requires Android 12 — the base palette is used",
     "Из обоев" to "Wallpaper",
-    "Свой цвет" to "Own color",
-    "Основной цвет" to "Main color",
-    "Выбрать любой цвет" to "Pick any color",
-    "Цвета клавиатуры" to "Keyboard colors",
+    "Свой цвет" to "Own colour",
+    "Основной цвет" to "Main colour",
+    "Выбрать любой цвет" to "Pick any colour",
+    "Цвета клавиатуры" to "Keyboard colours",
     "Фон клавиатуры" to "Keyboard background",
     "Клавиши букв" to "Letter keys",
     "Текст на буквах" to "Letter text",
@@ -242,8 +236,8 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Возврат к буквам после эмодзи" to "Back to letters after an emoji",
     "Как в Gboard: выбрали эмодзи — панель закрылась, и можно сразу печатать дальше" to
         "Like Gboard: picking an emoji closes the panel so you can type right away",
-    "Вернуть цвета темы" to "Restore theme colors",
-    "Сбросить ручные цвета и прозрачность" to "Reset manual colors and transparency",
+    "Вернуть цвета темы" to "Restore theme colours",
+    "Сбросить ручные цвета и прозрачность" to "Reset manual colours and transparency",
     "Фоновая картинка" to "Background picture",
     "Сменить картинку" to "Change picture",
     "Выбрать картинку" to "Choose picture",
@@ -375,7 +369,6 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Свои слова" to "Custom words",
     "Словарь пользователя" to "User dictionary",
     "Диакритика" to "Diacritics",
-    "Например: você ação coração" to "For example: você ação coração",
     "Добавлено слов: {0}" to "Words added: {0}",
     "Нечего добавлять" to "Nothing to add",
     "Слова: {0}" to "Words: {0}",
@@ -721,13 +714,13 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Очистить словарь?" to "Clear the dictionary?",
     "Сбросить настройки?" to "Reset settings?",
     "Все выученные слова будут удалены." to "All learned words will be deleted.",
-    "Размеры, цвета, тема, шрифт, фон и вибрация вернутся к значениям по умолчанию." to "Sizes, colors, theme, font, background and vibration will return to defaults.",
+    "Размеры, цвета, тема, шрифт, фон и вибрация вернутся к значениям по умолчанию." to "Sizes, colours, theme, font, background and vibration will return to defaults.",
     "Очистить" to "Clear",
     "Сбросить" to "Reset",
     // о приложении
     "Версия {0}" to "Version {0}",
     "Возможности" to "Features",
-    "Material You: цвета из обоев или из любого своего цвета" to "Material You: colors from the wallpaper or any color you like",
+    "Material You: цвета из обоев или из любого своего цвета" to "Material You: colours from the wallpaper or any colour you like",
     "Моды на JavaScript: свои панели, кнопки, клавиши, события и подсказки" to "JavaScript mods: custom panels, buttons, keys, events and suggestions",
     "Свои иконки для любых кнопок и вкладок эмодзи" to "Custom icons for any button and emoji tab",
     "Курсор свайпом по пробелу, удаление слов свайпом по ⌫" to "Cursor by swiping the space bar, delete words by swiping ⌫",
@@ -765,7 +758,7 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Китайский (пиньинь)" to "Chinese (Pinyin)",
     "Японский (ромадзи → кана)" to "Japanese (Romaji → Kana)",
     // иконки и эмодзи
-    "Нужен файл шрифта .ttf с цветными эмодзи" to "A .ttf font file with color emoji is needed",
+    "Нужен файл шрифта .ttf с цветными эмодзи" to "A .ttf font file with colour emoji is needed",
     "Стиль эмодзи" to "Emoji style",
     "Свой шрифт…" to "Own font…",
     "Свой шрифт эмодзи" to "Own emoji font",
@@ -773,7 +766,7 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Нажмите на иконку, чтобы заменить её своей картинкой (PNG с прозрачностью смотрится лучше всего) " +
         "или эмодзи/текстом. Картинку можно перекрашивать в цвет темы. Плагины тоже могут менять иконки." to
         "Tap an icon to replace it with your own picture (a transparent PNG looks best) or with emoji/text. " +
-        "Pictures can be tinted with the theme color. Plugins can change icons too.",
+        "Pictures can be tinted with the theme colour. Plugins can change icons too.",
     "Из плагина" to "From a plugin",
     "Стандартная" to "Default",
     "Своя картинка · в цвет темы" to "Own picture · theme tinted",
@@ -782,7 +775,7 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Вернуть стандартную" to "Restore default",
     "Картинка из галереи" to "Picture from gallery",
     "Эмодзи или текст" to "Emoji or text",
-    "Перекрашивать в цвет темы" to "Tint with theme color",
+    "Перекрашивать в цвет темы" to "Tint with theme colour",
     "Эмодзи или до 6 символов" to "Emoji or up to 6 characters",
     "Вернуть все иконки" to "Restore all icons",
     "Вернуть все иконки?" to "Restore all icons?",
@@ -876,9 +869,9 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Развернуть" to "Expand",
     "Нажмите на микрофон и говорите" to "Tap the microphone and speak",
     "Говорите…" to "Speak…",
-    "Распознаю…" to "Recognizing…",
+    "Распознаю…" to "Recognising…",
     "Не расслышал. Нажмите на микрофон ещё раз" to "Didn't catch that. Tap the microphone again",
-    "Речь не распознана" to "Speech not recognized",
+    "Речь не распознана" to "Speech not recognised",
     "Нужен доступ к микрофону" to "Microphone access is needed",
     "Распознавание речи недоступно на устройстве" to "Speech recognition isn't available on this device",
     "Не удалось запустить распознавание" to "Couldn't start recognition",
@@ -1078,7 +1071,7 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "«слово ,» → «слово, » — пробел переезжает за запятую или точку" to "“word ,” → “word, ” — the space moves after the comma or period",
     "Пробел после запятой" to "Space after comma",
     "После «,» «!» «?» «;» «:» за словом пробел ставится сам — следующий пробел не удвоится" to "After , ! ? ; : following a word a space is added automatically — the next space won't double it",
-    "Акцент перекрашивает и выбранную тему: Enter, подсветку, свечение. Отключить можно в «Темы» → «Красить в мой акцентный цвет»." to "The accent also recolors the selected theme: Enter, highlights, glow. Turn it off in Themes → “Use my accent color”.",
+    "Акцент перекрашивает и выбранную тему: Enter, подсветку, свечение. Отключить можно в «Темы» → «Красить в мой акцентный цвет»." to "The accent also recolours the selected theme: Enter, highlights and glow. Turn it off in Themes → “Use my accent colour”.",
     "Анимация нажатия" to "Press animation",
     "Без анимации" to "No animation",
     "Без фона" to "No background",
@@ -1120,7 +1113,7 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Клавиатура забудет ваши слова, историю буфера обмена, недавние эмодзи и ключи ИИ-сервисов и GIF. Настройки и темы останутся." to "The keyboard will forget your words, clipboard history, recent emoji and AI/GIF service keys. Settings and themes stay.",
     "Капсула" to "Pill",
     "Контур" to "Outline",
-    "Красить в мой акцентный цвет" to "Use my accent color",
+    "Красить в мой акцентный цвет" to "Use my accent colour",
     "Круглые кнопки сверху" to "Round buttons on top",
     "Курсив" to "Italic",
     "Личные данные удалены" to "Personal data deleted",
@@ -1214,7 +1207,7 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Скорость анимаций" to "Animation speed",
     "Скорость нажатия клавиш" to "Key press speed",
     "Скорость переходов панелей" to "Panel transition speed",
-    "Из центра" to "Center out",
+    "Из центра" to "Centre out",
     "Разлёт" to "Split apart",
     "Переворот" to "Flip",
     "Вихрь" to "Twist",
@@ -1256,11 +1249,11 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Фон" to "Background",
     "Фон (для панелей)" to "Background (for panels)",
     "Форма" to "Shape",
-    "Цвет" to "Color",
-    "Цвет контура" to "Outline color",
-    "Цвет текста" to "Text color",
-    "Цвет тени" to "Shadow color",
-    "Цвета темы" to "Theme colors",
+    "Цвет" to "Colour",
+    "Цвет контура" to "Outline colour",
+    "Цвет текста" to "Text colour",
+    "Цвет тени" to "Shadow colour",
+    "Цвета темы" to "Theme colours",
     "Цифры" to "Digits",
     "Что настраиваем: сначала «Все клавиши», потом отличия групп" to "What to edit: start with “All keys”, then each group's differences",
     "Ширина" to "Width",
@@ -1288,11 +1281,11 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Плоские" to "Flat",
     "С тенью" to "Raised",
     "Круглее" to "Rounder",
-    "Цветные пятна под стеклом" to "Color spots under the glass",
+    "Цветные пятна под стеклом" to "Colour spots under the glass",
     "Прозрачное" to "Clear",
     "Молочное" to "Milky",
     "Дымчатое" to "Smoky",
-    "Цвета акцента" to "Accent colored",
+    "Цвета акцента" to "Accent coloured",
     "Своя раскладка" to "Custom layout",
     "Раскладка языка" to "Language layout",
     "Создать тему" to "Create a theme",
@@ -1303,14 +1296,14 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Светлая или тёмная" to "Light or dark",
     "У темы может быть свой шрифт — выбрать, какой важнее, можно в «Темы» → «Шрифт в этой теме»." to "A theme can have its own font — choose which one wins in Themes → “Font in this theme”.",
     "Форма кнопок" to "Button shape",
-    "Акцентный цвет" to "Accent color",
-    "Акцент: Enter, Shift, нажатие, подсветка" to "Accent: Enter, Shift, press, highlights",
-    "Акцент перекрашивает и выбранную тему: Enter, подсветку, свечение. Отключить для темы — «Темы» → «Красить в мой акцентный цвет». «Авто» — цвет самой темы." to "The accent also recolors the selected theme: Enter, highlights, glow. To turn it off for a theme — Themes → “Use my accent color”. “Auto” is the theme’s own color.",
-    "«Авто» — цвет из палитры Material You ниже." to "“Auto” is the color from the Material You palette below.",
+    "Акцентный цвет" to "Accent colour",
+    "Акцент: Enter, Shift, нажатие, подсветка" to "Accent colour for Enter, Shift, key presses and highlights",
+    "Акцент перекрашивает и выбранную тему: Enter, подсветку, свечение. Отключить для темы — «Темы» → «Красить в мой акцентный цвет». «Авто» — цвет самой темы." to "The accent also recolours the selected theme: Enter, highlights and glow. To turn it off for a theme — Themes → “Use my accent colour”. “Auto” is the theme’s own colour.",
+    "«Авто» — цвет из палитры Material You ниже." to "‘Auto’ uses the colour from the Material You palette below.",
     "Палитра" to "Palette",
-    "Цвета клавиш" to "Key colors",
-    "У темы свои цвета клавиш — здесь они меняются только там, где тема их не задаёт." to "The theme has its own key colors — these only apply where the theme doesn’t set them.",
-    "Сбросить акцент, ручные цвета и прозрачность" to "Reset the accent, custom colors and transparency",
+    "Цвета клавиш" to "Key colours",
+    "У темы свои цвета клавиш — здесь они меняются только там, где тема их не задаёт." to "The theme has its own key colours — these only apply where the theme doesn’t set them.",
+    "Сбросить акцент, ручные цвета и прозрачность" to "Reset the accent, custom colours and transparency",
     "Приложение под клавиатурой видно сквозь матовый фон. Расходует заряд: экран перерисовывается видеокартой" to "The app below shows through a frosted background. Uses more battery: the screen is redrawn by the GPU",
     "Обычный фон — экономнее всего" to "Regular background — the most battery-friendly",
     "Если тема его просит (например, «Жидкое стекло»)" to "If the theme asks for it (e.g. Liquid Glass)",
@@ -1319,7 +1312,7 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Клавиши и шрифт" to "Keys & font",
     "Размер, шрифт, кнопки у пробела, ряд цифр, одна рука, свои места клавиш" to "Size, font, keys next to space, number row, one-handed mode, custom key positions",
     "Светлая или тёмная; Minecraft, Samsung, Nothing, стекло; настройки темы и свои темы" to "Light or dark; Minecraft, Samsung, Nothing, glass; theme settings and your own themes",
-    "Акцентный цвет, палитра Material You, цвета клавиш, картинка и размытие" to "Accent color, Material You palette, key colors, picture and blur",
+    "Акцентный цвет, палитра Material You, цвета клавиш, картинка и размытие" to "Accent colour, Material You palette, key colours, picture and blur",
     "Панель, эмодзи и иконки" to "Toolbar, emoji & icons",
     "Кнопки панели инструментов, стиль эмодзи, свои иконки" to "Toolbar buttons, emoji style, custom icons",
     "Автоисправление, тире, заглавные буквы, ИИ-исправление, инкогнито" to "Autocorrect, dashes, capitalization, AI fix, incognito",
@@ -1338,8 +1331,8 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Скриншоты в буфер" to "Screenshots to clipboard",
     "Нужен доступ к фото — нажмите, чтобы разрешить" to "Needs photo access — tap to allow",
     "Новый скриншот сразу появляется в буфере и предлагается вставить" to "A new screenshot appears in the clipboard right away and is offered for pasting",
-    "Акцентный цвет и цвета клавиш" to "Accent color and key colors",
-    "Enter, Shift и подсветка в любой теме — в вашем цвете" to "Enter, Shift and highlights in any theme — in your color",
+    "Акцентный цвет и цвета клавиш" to "Accent colour and key colours",
+    "Enter, Shift и подсветка в любой теме — в вашем цвете" to "Enter, Shift and highlights in any theme — in your colour",
     "Скругление клавиш в теме" to "Key roundness in the theme",
     "Шрифт в этой теме" to "Font in this theme",
     "Чёрная обводка кнопок" to "Black button outline",
@@ -1383,14 +1376,14 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Мод: калькулятор прямо в клавиатуре. Результат вставляется в поле одной кнопкой." to
         "Mod: a calculator right in the keyboard. Insert the result into the field with one button.",
     "Привычная нейтральная клавиатура: белые клавиши на сером фоне, синий Enter, лёгкая тень. Без цветов Material You, в светлой и тёмной теме." to
-        "A familiar neutral keyboard: white keys on gray, blue Enter, a light shadow. No Material You colors, in light and dark themes.",
+        "A familiar neutral keyboard: white keys on grey, blue Enter, a light shadow. No Material You colours, in light and dark themes.",
     "Вставка даты и времени, сокращения :date, :time, :now" to "Insert date and time, shortcuts :date, :time, :now",
     "Пример мода на API 4: искры и жидкость отскакивают от клавиш и реагируют на палец, шейдер, наклон клавиатуры. Настройки разбиты на вкладки, есть пресеты." to
         "An API 4 mod example: sparks and liquid bounce off the keys and react to your finger, a shader, and keyboard tilt. Settings are split into tabs, with presets.",
     "Клавиатура из жидкого стекла: на Android 12+ размывает приложение под собой, клавиши — матовое стекло с зерном, бликом и ободком; блик перетекает под палец, нажатие пружинит как желе, а подсказка вытекает из клавиши каплей. В настройках темы — размытие клавиш, зерно, преломление, блик." to
         "A liquid glass keyboard: on Android 12+ it blurs the app below, keys are frosted glass with grain, a highlight and a rim; the highlight follows your finger, presses spring like jelly, and the popup flows out of the key as a drop. Theme settings include key blur, grain, refraction and highlight.",
     "Клавиатура по гайдлайнам Material 3 от Google, как в Gboard: цвета Material You, клавиши-прямоугольники со скруглением, тональные служебные клавиши, подсказки текстом." to
-        "A keyboard following Google's Material 3 guidelines, like Gboard: Material You colors, rounded rectangle keys, tonal function keys, text suggestions.",
+        "A keyboard following Google's Material 3 guidelines, like Gboard: Material You colours, rounded rectangle keys, tonal function keys, text suggestions.",
     "Каменные кнопки из пикселей с объёмной кромкой на фоне из земли, пиксельный шрифт с тенью, зелёный Enter. В настройках темы — доски, глубинный сланец и незер." to
         "Pixel stone buttons with a beveled edge on a dirt background, a pixel font with a shadow, a green Enter. Theme settings include planks, deepslate and nether.",
     "Выделение, копирование, вставка, отмена и перемещение курсора" to "Selection, copy, paste, undo and cursor movement",
@@ -1403,7 +1396,7 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "В стиле Nothing: чистый монохром, буквы из точек как на точечной матрице, едва заметная точечная сетка и красный Enter. Тёмная и светлая версия; контуры из точек — в настройках темы." to
         "Nothing style: clean monochrome, dot-matrix letters, a barely visible dot grid and a red Enter. Light and dark; dotted outlines are in the theme settings.",
     "Как клавиатура Samsung: светлые плоские клавиши со скруглением, серые служебные, синий акцент One UI. Светлый и тёмный вариант, в настройках — синий Enter и контуры." to
-        "Like the Samsung keyboard: light flat rounded keys, gray function keys, the blue One UI accent. Light and dark versions, with a blue Enter and outlines in settings.",
+        "Like the Samsung keyboard: light flat rounded keys, grey function keys, the blue One UI accent. Light and dark versions, with a blue Enter and outlines in settings.",
     "Мод: кавычка \" сама становится « или » — в зависимости от того, открываете вы цитату или закрываете. Пример события key." to
         "Mod: a quote mark \" turns into « or » depending on whether you are opening or closing a quotation. An example of the key event.",
     "Пример мода на API 3: пианино из синтезатора, рисование пальцем по клавиатуре, быстрые фразы с вводом прямо в моде, озвучка текста и свои настройки. Откройте его код, чтобы сделать свой мод." to
@@ -1436,7 +1429,7 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Удалить слово" to "Delete word",
     "Каомодзи" to "Kaomoji",
     "Стрелки" to "Arrows",
-    "Математика" to "Math",
+    "Математика" to "Maths",
     "Типографика" to "Typography",
     "Вставить с примером" to "Insert with expression",
     "Из выделения" to "From selection",
@@ -1447,7 +1440,7 @@ internal val EN_STRINGS: Map<String, String> = hashMapOf(
     "Нечего сохранить: выделите текст или скопируйте его" to "Nothing to save: select text or copy it",
     "Частицы" to "Particles",
     "Искры под пальцем" to "Sparks under your finger",
-    "Цвет искр" to "Spark color",
+    "Цвет искр" to "Spark colour",
     "Жидкость" to "Liquid",
     "Течёт вслед за наклоном телефона и обтекает клавиши" to "Flows with the phone tilt and around the keys",
     "Настройка жидкости" to "Liquid settings",

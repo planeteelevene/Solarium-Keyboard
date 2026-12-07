@@ -47,7 +47,7 @@ object VoiceBridge {
 
     /** Есть приложение, которое откроет окно распознавания. */
     fun available(context: Context): Boolean = runCatching {
-        context.packageManager.queryIntentActivities(recognizeIntent("en-US"), 0).isNotEmpty()
+        context.packageManager.queryIntentActivities(recognizeIntent("en-GB"), 0).isNotEmpty()
     }.getOrDefault(false)
 
     fun launch(context: Context, language: String): Boolean = runCatching {
@@ -66,7 +66,7 @@ class VoiceActivity : Activity() {
         super.onCreate(savedInstanceState)
         // после пересоздания (поворот) окно распознавания уже открыто — просто ждём результат
         if (savedInstanceState != null) return
-        val lang = intent.getStringExtra("lang") ?: "en-US"
+        val lang = intent.getStringExtra("lang") ?: "en-GB"
         @Suppress("DEPRECATION")
         runCatching { startActivityForResult(VoiceBridge.recognizeIntent(lang), REQUEST) }.onFailure { finish() }
     }

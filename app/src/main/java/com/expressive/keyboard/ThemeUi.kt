@@ -419,7 +419,7 @@ internal fun SkinMiniPreview(
                                     }
                                     val baseSize = when (k.type) {
                                         KeyType.SPACE, KeyType.MODE_SYMBOLS -> rowH * 0.30f
-                                        else -> rowH * 0.45f * settings.keyLabelScale.coerceIn(0.8f, 1.25f) * (st?.fontScale ?: 1f)
+                                        else -> rowH * 0.45f * settings.keyLabelScale.coerceIn(0.8f, 2f) * (st?.fontScale ?: 1f)
                                     }
                                     val textSize = min(baseSize, maxByWidth).coerceAtLeast(4f)
                                     val drawColor = if (k.type == KeyType.SPACE) fg.copy(alpha = 0.70f) else fg
@@ -1098,7 +1098,7 @@ private fun StyleEditor(path: List<String>, full: Boolean) {
         EColor(path, "glow", "Свечение")
         EColor(path, "textGlow", "Свечение текста")
         EColor(path, "textShadow", "Тень букв (без размытия)")
-        ESlider(path, "fontScale", "Размер букв", 0.5f..1.6f, "x")
+        ESlider(path, "fontScale", "Размер букв", 0.5f..2f, "x")
         ESlider(path, "fontWeight", "Толщина букв", 100f..900f, "int", steps = 7)
         EToggle(path, "italic", "Курсив")
         EChoice(path, "labelEffect", "Буквы", listOf("" to "Как у всех", "none" to "Обычные", "dots" to "Из точек"))

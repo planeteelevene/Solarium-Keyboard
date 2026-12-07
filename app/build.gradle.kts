@@ -198,13 +198,8 @@ run {
     val lineageFile = rootProject.file("signing/rotation.lineage")
     val oldStore = lp.getProperty("ROTATION_OLD_STORE_FILE")?.let { file(it) }?.takeIf { it.exists() }
     val relStore = lp.getProperty("RELEASE_STORE_FILE")?.let { rootProject.file(it) }?.takeIf { it.exists() }
-    val isCi = System.getenv("CI") == "true"
-    if (lineageFile.exists() && oldStore == null && !isCi) {
-        throw GradleException(
-            "Нет старого ключа для ротации подписи: укажите ROTATION_OLD_STORE_FILE в local.properties. " +
-                "Без него обновление не встанет у тех, кто поставил 11.2.0."
-        )
-    }
+    // Local/debug builds must not depend on the optional previous release key.
+    // Release rotation remains enabled whenever the old key is configured.
     if (lineageFile.exists() && oldStore != null) {
         val rotate = tasks.register<RotationSignApk>("rotationSignRelease") {
             dependsOn("packageRelease")

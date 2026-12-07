@@ -52,6 +52,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -517,9 +518,10 @@ internal fun ToolbarPage(settings: KeyboardSettings) {
     val byId = catalog.associateBy { it.id }
     val hidden = settings.toolbarHiddenSet
     val arranger = PluginRepository.toolbarArranger
-    val order = remember(catalog, settings.toolbarOrder) {
-        Toolbar.arrange(catalog.map { it.id }, settings.toolbarOrderList, hidden, includeHidden = true)
+    var order by remember(catalog, settings.toolbarOrder) {
+        mutableStateOf(Toolbar.arrange(catalog.map { it.id }, settings.toolbarOrderList, hidden, includeHidden = true))
     }
+    val latestOrder by rememberUpdatedState(order)
     fun saveOrder(list: List<String>) = KeyboardPrefs.edit(context) { putString("toolbar_order", list.joinToString(",")) }
 
     InfoCard(
@@ -550,43 +552,137 @@ internal fun ToolbarPage(settings: KeyboardSettings) {
             onClick = { PluginRepository.setToolbarLayoutOwner(context, null) })
     }
     SettingsSection("Кнопки") {
-        order.forEachIndexed { i, id ->
-            val def = byId[id] ?: return@forEachIndexed
+        order.forEach { id ->
+            val def = byId[id] ?: return@forEach
             val visible = id !in hidden
-            GroupItem {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(Modifier.size(40.dp).clip(CircleShape).background(if (visible) cs.secondaryContainer else cs.surfaceContainerHighest), contentAlignment = Alignment.Center) {
-                        val tint = if (visible) cs.onSecondaryContainer else cs.outline
-                        when {
-                            def.slot != null && def.icon != null -> SlotIcon(def.slot, tint, 20.dp) { Icon(def.icon, null, tint = tint, modifier = Modifier.size(20.dp)) }
-                            def.spec != null -> SpecIcon(def.spec, tint, 20.dp)
+            key(id) {
+                GroupItem {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(Modifier.size(40.dp).clip(CircleShape).background(if (visible) cs.secondaryContainer else cs.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                            val tint = if (visible) cs.onSecondaryContainer else cs.outline
+                            when {
+                                def.slot != null && def.icon != null -> SlotIcon(def.slot, tint, 20.dp) { Icon(def.icon, null, tint = tint, modifier = Modifier.size(20.dp)) }
+                                def.spec != null -> SpecIcon(def.spec, tint, 20.dp)
+                                def.icon != null -> Icon(def.icon, null, tint = tint, modifier = Modifier.size(20.dp))
+                            }
                         }
+                        Text(
+                            tr(def.title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                            color = if (visible) cs.onSurface else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        IconButton(
+                            onClick = {},
+                            modifier = Modifier.size(48.dp).pointerInput(id) {
+                                var distance = 0f
+                                val threshold = with(density) { 54.dp.toPx() }
+                                detectDragGesturesAfterLongPress(
+                                    onDrag = { change, delta ->
+                                        change.consume()
+                                        distance += delta.y
+                                        var nextOrder = latestOrder
+                                        while (distance >= threshold || distance <= -threshold) {
+                                            val from = nextOrder.indexOf(id)
+                                            val to = (from + if (distance > 0) 1 else -1).coerceIn(0, nextOrder.lastIndex)
+                                            if (from == to) break
+                                            nextOrder = nextOrder.toMutableList().also { java.util.Collections.swap(it, from, to) }
+                                            distance += if (distance > 0) -threshold else threshold
+                                        }
+                                        if (nextOrder != latestOrder) order = nextOrder
+                                    },
+                                    onDragEnd = { saveOrder(order) },
+                                    onDragCancel = { saveOrder(order) }
+                                )
+                            }
+                        ) { Icon(Icons.Rounded.DragIndicator, "Press and hold to drag") }
+                        Switch(
+                            checked = visible,
+                            onCheckedChange = { on -> Toolbar.setHidden(context, if (on) hidden - id else hidden + id) }
+                        )
                     }
-                    Text(
-                        tr(def.title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                        color = if (visible) cs.onSurface else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
-                    )
-                    IconButton(onClick = { saveOrder(order.toMutableList().also { java.util.Collections.swap(it, i, i - 1) }) }, enabled = i > 0) {
-                        Icon(Icons.Rounded.KeyboardArrowUp, "Раньше")
+                }
+            }
+        }
+    }
+    val editLabels = linkedMapOf(
+        "home" to "Start of line", "end" to "End of line", "select_all" to "Select all",
+        "up" to "Up arrow", "left" to "Left arrow", "resize" to "Resize keyboard",
+        "right" to "Right arrow", "down" to "Down arrow", "cut" to "Cut",
+        "copy" to "Copy", "paste" to "Paste", "undo" to "Undo",
+        "redo" to "Redo"
+    )
+    var editOrder by remember(settings.editBarOrder) {
+        val stored = settings.editBarOrderList
+        mutableStateOf(stored.filter { it in editLabels } + editLabels.keys.filter { it !in stored })
+    }
+    val latestEditOrder by rememberUpdatedState(editOrder)
+    val editHidden = settings.editBarHiddenSet
+    val editIcons = mapOf(
+        "home" to Icons.Rounded.FirstPage, "end" to Icons.Rounded.LastPage,
+        "select_all" to Icons.Rounded.SelectAll, "resize" to Icons.Rounded.CropFree,
+        "up" to Icons.Rounded.KeyboardArrowUp, "left" to Icons.Rounded.KeyboardArrowLeft,
+        "right" to Icons.Rounded.KeyboardArrowRight, "down" to Icons.Rounded.KeyboardArrowDown,
+        "cut" to Icons.Rounded.ContentCut, "copy" to Icons.Rounded.ContentCopy,
+        "paste" to Icons.Rounded.ContentPaste, "undo" to Icons.AutoMirrored.Rounded.Undo,
+        "redo" to Icons.AutoMirrored.Rounded.Redo
+    )
+    fun saveEditOrder(ids: List<String>) = KeyboardPrefs.edit(context) { putString("edit_bar_order", ids.joinToString(",")) }
+    SettingsSection("Editing bar") {
+        Text("Choose which editing controls appear. Press and hold the drag handle, then move an item to any position.", Modifier.padding(horizontal = 16.dp))
+        editOrder.forEach { id ->
+            key(id) {
+                GroupItem {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(editIcons.getValue(id), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(editLabels.getValue(id), Modifier.weight(1f))
+                        IconButton(
+                            onClick = {},
+                            modifier = Modifier.size(48.dp).pointerInput(id) {
+                                var distance = 0f
+                                val threshold = with(density) { 54.dp.toPx() }
+                                detectDragGesturesAfterLongPress(
+                                    onDrag = { change, delta ->
+                                        change.consume()
+                                        distance += delta.y
+                                        var nextOrder = latestEditOrder
+                                        while (distance >= threshold || distance <= -threshold) {
+                                            val from = nextOrder.indexOf(id)
+                                            val to = (from + if (distance > 0) 1 else -1).coerceIn(0, nextOrder.lastIndex)
+                                            if (from == to) break
+                                            nextOrder = nextOrder.toMutableList().also { java.util.Collections.swap(it, from, to) }
+                                            distance += if (distance > 0) -threshold else threshold
+                                        }
+                                        if (nextOrder != latestEditOrder) editOrder = nextOrder
+                                    },
+                                    onDragEnd = { saveEditOrder(editOrder) },
+                                    onDragCancel = { saveEditOrder(editOrder) }
+                                )
+                            }
+                        ) { Icon(Icons.Rounded.DragIndicator, "Press and hold to drag") }
+                        Switch(checked = id !in editHidden, onCheckedChange = { visible ->
+                            KeyboardPrefs.edit(context) {
+                                val next = if (visible) editHidden - id else editHidden + id
+                                putString("edit_bar_hidden", next.joinToString(","))
+                            }
+                        })
                     }
-                    IconButton(onClick = { saveOrder(order.toMutableList().also { java.util.Collections.swap(it, i, i + 1) }) }, enabled = i < order.lastIndex) {
-                        Icon(Icons.Rounded.KeyboardArrowDown, "Позже")
-                    }
-                    Switch(
-                        checked = visible,
-                        onCheckedChange = { on -> Toolbar.setHidden(context, if (on) hidden - id else hidden + id) }
-                    )
                 }
             }
         }
     }
     SettingsSection(null) {
-        ActionItem(Icons.Rounded.RestartAlt, "Порядок по умолчанию", "Все кнопки снова видны", onClick = {
-            KeyboardPrefs.edit(context) { remove("toolbar_order"); remove("toolbar_hidden") }
+        ActionItem(Icons.Rounded.RestartAlt, "Reset button order", "Show all toolbar buttons", onClick = {
+            KeyboardPrefs.edit(context) {
+                remove("toolbar_order"); remove("toolbar_hidden")
+                remove("edit_bar_order"); remove("edit_bar_hidden")
+            }
         })
     }
 }
@@ -597,8 +693,8 @@ internal fun EmojiStylePicker(settings: KeyboardSettings, onCustom: () -> Unit) 
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val font = remember(settings.emojiFontVersion) { FontRepository.emoji(context, settings.emojiFontVersion) }
-    val options = listOf(EmojiStyles.SYSTEM to tr("Как в системе")) + EmojiStyles.builtIn.map { it.first to it.second } +
-        (EmojiStyles.CUSTOM to tr("Свой шрифт…"))
+    val options = listOf(EmojiStyles.SYSTEM to "System") + EmojiStyles.builtIn.map { it.first to it.second } +
+        listOf(EmojiStyles.SAMSUNG to "Samsung Emoji", EmojiStyles.CUSTOM to "Custom font…")
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -747,6 +843,8 @@ internal fun MyWordsPage(settings: KeyboardSettings) {
     var all by remember { mutableStateOf(WordPredictorEngine.readMyWords(context)) }
     var adding by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
+    // сокращения живут здесь же, внутри «Моего словаря»: по пробелу разворачиваются в полный текст
+    var shortcuts by remember { mutableStateOf(WordPredictorEngine.readMyShortcuts(context)) }
     val scope = rememberCoroutineScope()
     val words = all[code].orEmpty()
     val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -772,11 +870,27 @@ internal fun MyWordsPage(settings: KeyboardSettings) {
         }
     }
 
-    InfoCard(
-        Icons.Rounded.MenuBook,
-        "Добавьте слова, которых не хватает в словаре языка: с ударениями и диакритикой (você, ação), имена, термины. " +
-            "Они появятся в подсказках и не будут исправляться. Можно добавить сразу несколько — через пробел или запятую."
-    )
+    // сокращения — в самом верху «Моего словаря»: набранное слово разворачивается по пробелу («омв» → «on my way»);
+    // пока сокращение набирается, полный текст виден в строке подсказок — тап вставит его сразу
+    SettingsSection(tr("Сокращения: {0}", shortcuts.size)) {
+        shortcuts.entries.sortedBy { it.key }.forEach { (s, p) ->
+            GroupItem {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(s, style = MaterialTheme.typography.titleMedium, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(p, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = {
+                        WordPredictorEngine.removeMyShortcut(context, s)
+                        shortcuts = WordPredictorEngine.readMyShortcuts(context)
+                    }) { Icon(Icons.Rounded.Close, tr("Удалить")) }
+                }
+            }
+        }
+    }
     if (langs.size > 1) {
         ChoiceItem(
             Icons.Rounded.Language, "Язык", null,
@@ -827,11 +941,45 @@ internal fun MyWordsPage(settings: KeyboardSettings) {
         )
     }
     if (adding) {
-        TextInputDialog("Добавить слова", "", "Например: você ação coração", onDismiss = { adding = false }) { v ->
+        AddWordsDialog(onDismiss = { adding = false }) { sh, ph ->
             adding = false
-            val n = WordPredictorEngine.addMyWords(context, lang, v)
-            all = WordPredictorEngine.readMyWords(context)
-            Toast.makeText(context, if (n > 0) tr("Добавлено слов: {0}", n) else tr("Нечего добавлять"), Toast.LENGTH_SHORT).show()
+            if (WordPredictorEngine.addMyShortcut(context, sh, ph)) {
+                shortcuts = WordPredictorEngine.readMyShortcuts(context)
+            } else {
+                Toast.makeText(context, tr("Сокращение не добавлено: поле пустое или внутри пробел"), Toast.LENGTH_SHORT).show()
+            }
         }
     }
+}
+
+/** Диалог «Добавить слова»: сокращение и полный текст, в который оно разворачивается. */
+@Composable
+private fun AddWordsDialog(onDismiss: () -> Unit, onDone: (shortcut: String, phrase: String) -> Unit) {
+    var short by remember { mutableStateOf("") }
+    var phrase by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("Добавить слова")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = short, onValueChange = { short = it }, singleLine = true,
+                    placeholder = { Text(tr("Сокращение: например, омв")) },
+                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = phrase, onValueChange = { phrase = it },
+                    placeholder = { Text(tr("Полный текст: например, on my way")) },
+                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onDone(short.trim(), phrase.trim()) },
+                enabled = short.isNotBlank() && phrase.isNotBlank()
+            ) { Text(tr("Сохранить")) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(tr("Отмена")) } }
+    )
 }

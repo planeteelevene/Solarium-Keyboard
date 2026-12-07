@@ -260,6 +260,14 @@ internal fun TypingPage(settings: KeyboardSettings, part: SettingsPage) {
         ToggleItem(Icons.Rounded.SwipeDown, "Свайп вниз закрывает", "Проведите вниз по строке подсказок — клавиатура скроется", settings.swipeDownHide) {
             KeyboardPrefs.edit(context) { putBoolean("swipe_down_hide", it) }
         }
+        ToggleItem(Icons.Rounded.Password, "Коды из уведомлений", "Ловит коды подтверждения из SMS и мессенджеров и предлагает их одной кнопкой", settings.autoCodeDetect) { on ->
+            KeyboardPrefs.edit(context) { putBoolean("auto_code_detect", on) }
+            if (on && !MediaBridge.hasAccess(context)) {
+                runCatching {
+                    context.startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                }
+            }
+        }
     }
     if (part == SettingsPage.TYPING) SettingsSection("Исправление текста ИИ") {
         InfoCard(

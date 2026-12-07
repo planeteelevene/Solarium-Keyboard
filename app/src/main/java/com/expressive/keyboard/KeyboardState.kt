@@ -145,7 +145,7 @@ import kotlin.math.sqrt
 
 @Stable
 class KeyboardState {
-    var language by mutableStateOf(KeyboardLanguage.RU)
+    var language by mutableStateOf(KeyboardLanguage.EN)
     var shift by mutableStateOf(ShiftState.OFF)
     var symbolsPage by mutableIntStateOf(0)
     /** Поле числа или телефона: вместо букв — цифровая клавиатура. */
@@ -194,6 +194,12 @@ class KeyboardState {
     var toolsDismissed by mutableStateOf(false)
     /** Режим выделения на панели редактирования: стрелки расширяют выделение, как с зажатым Shift. */
     var selectMode by mutableStateOf(false)
+    /** Temporary key height while the in-keyboard resizer is being dragged. */
+    var liveKeyHeightDp by mutableStateOf<Float?>(null)
+    /** Временный отступ снизу, пока тянется ручка вертикального положения в режиме размера. */
+    var liveBottomOffsetDp by mutableStateOf<Float?>(null)
+    /** Shows the full-width keyboard resize handle until the user toggles it off. */
+    var keyboardResizeMode by mutableStateOf(false)
     /** Запрос поиска GIF: набирается в строке над клавиатурой, по Enter — результаты в панели GIF. */
     var gifQuery by mutableStateOf("")
     var pluginTab by mutableStateOf("")
@@ -380,8 +386,22 @@ class VoiceInput(
     private var lastLanguage: KeyboardLanguage? = null
     /** Идёт запуск/распознавание; после stop() поздние ошибки отмены не показываем. */
     private var active = false
-    /** Rambler: длинные паузы не обрывают запись, после каждой фразы слушаем дальше, пока не нажмут на микрофон. */
+    private val restartHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val restartRecognition = Runnable {
+        if (active && continuous) lastLanguage?.let(::launch)
+    }
+    private fun scheduleRestart(delayMs: Long = 300L) {
+        restartHandler.removeCallbacks(restartRecognition)
+        restartHandler.postDelayed(restartRecognition, delayMs)
+    }
+    /** Continuous recognition restarts after each phrase until the user stops it. */
     private var continuous = false
+    private var ramblerMode = false
+    val activeSession: Boolean get() = active
+
+    fun setAutoStop(autoStop: Boolean) {
+        continuous = ramblerMode || !autoStop
+    }
 
     fun hasPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -409,7 +429,7 @@ class VoiceInput(
         }
         override fun onBufferReceived(buffer: ByteArray?) {}
         override fun onEndOfSpeech() {
-            listening = false
+            if (!continuous) listening = false
             rms = 0f
             status = tr("Распознаю…")
         }
@@ -417,14 +437,23 @@ class VoiceInput(
             listening = false
             rms = 0f
             if (!active) return
-            // сервис не смог даже начать — пробуем следующий установленный
-            val broken = error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_SERVER ||
-                error == 11 /* ERROR_SERVER_DISCONNECTED */ || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
-                error == 12 /* ERROR_LANGUAGE_NOT_SUPPORTED */ || error == 13 /* ERROR_LANGUAGE_UNAVAILABLE */
-            if (broken && !heardSomething && optionIndex + 1 < options.size) {
-                optionIndex++
-                destroyRecognizer()
-                lastLanguage?.let { launch(it) }
+            val languageUnavailable = error == 12 || error == 13
+            val permissionDenied = error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
+            val recoverable = !languageUnavailable && !permissionDenied
+            if (continuous && recoverable) {
+                val restartEngine = error == SpeechRecognizer.ERROR_CLIENT ||
+                    error == SpeechRecognizer.ERROR_SERVER || error == 11 ||
+                    error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_AUDIO
+                if (restartEngine) {
+                    if (optionIndex + 1 < options.size) optionIndex++
+                    else if (options.size > 1) optionIndex = 0
+                    destroyRecognizer()
+                }
+                status = tr("Still listening — tap the microphone to stop")
+                scheduleRestart(
+                    if (error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ||
+                        error == SpeechRecognizer.ERROR_AUDIO) 1_000L else 450L
+                )
                 return
             }
             active = false
@@ -439,10 +468,10 @@ class VoiceInput(
                     tr("Распознавание не сработало. Попробуйте голосовой ввод другой клавиатуры")
                 }
             }
-            if (broken) destroyRecognizer()
+            if (error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_SERVER || error == 11) destroyRecognizer()
         }
         override fun onResults(results: Bundle?) {
-            active = false
+            if (!continuous) active = false
             listening = false
             rms = 0f
             val all = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
@@ -453,7 +482,7 @@ class VoiceInput(
                 status = tr("Вставлено: {0}", best)
                 onResult(best)
             } else status = tr("Речь не распознана")
-            if (continuous) lastLanguage?.let { launch(it) }
+            if (continuous) scheduleRestart()
         }
         override fun onPartialResults(partialResults: Bundle?) {
             val p = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
@@ -462,8 +491,11 @@ class VoiceInput(
         override fun onEvent(eventType: Int, params: Bundle?) {}
     }
 
-    fun start(language: KeyboardLanguage, rambler: Boolean = false) {
-        continuous = rambler
+    fun start(language: KeyboardLanguage, rambler: Boolean = false, autoStop: Boolean = false) {
+        restartHandler.removeCallbacks(restartRecognition)
+        active = false
+        ramblerMode = rambler
+        continuous = rambler || !autoStop
         refreshPermission()
         if (!permissionGranted) {
             status = tr("Нужен доступ к микрофону")
@@ -521,7 +553,11 @@ class VoiceInput(
                 if (optionIndex + 1 < options.size) {
                     optionIndex++
                     launch(language)
+                } else if (continuous) {
+                    status = tr("Still listening — tap the microphone to stop")
+                    scheduleRestart(1_000L)
                 } else {
+                    active = false
                     needsFallback = true
                     status = tr("Не удалось запустить распознавание")
                 }
@@ -555,7 +591,11 @@ class VoiceInput(
             if (optionIndex + 1 < options.size) {
                 optionIndex++
                 launch(language)
+            } else if (continuous) {
+                status = tr("Still listening — tap the microphone to stop")
+                scheduleRestart(1_000L)
             } else {
+                active = false
                 needsFallback = true
                 status = tr("Не удалось запустить распознавание")
             }
@@ -570,7 +610,9 @@ class VoiceInput(
     }
 
     fun stop() {
+        restartHandler.removeCallbacks(restartRecognition)
         active = false
+        ramblerMode = false
         continuous = false
         runCatching { recognizer?.cancel() }
         listening = false
@@ -578,8 +620,13 @@ class VoiceInput(
     }
 
     fun release() {
+        restartHandler.removeCallbacks(restartRecognition)
+        active = false
+        continuous = false
+        ramblerMode = false
         destroyRecognizer()
         listening = false
+        rms = 0f
     }
 }
 

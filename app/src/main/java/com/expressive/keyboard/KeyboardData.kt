@@ -237,9 +237,24 @@ object KeyVariantsCatalog {
         }
     }
 
+    private val extraVariants = mapOf(
+        "a" to listOf("➔", "➤", "➜", "←", "‘"),
+        "r" to listOf("➔", "₹", "®", "↩", "√"),
+        "b" to listOf("₿", "•"), "c" to listOf("€", "¢", "©", "✓", "✔", "♣"),
+        "d" to listOf("→", "÷", "✦"), "e" to listOf("£", "€", "↔", "≈", "≠"),
+        "g" to listOf("≥"), "h" to listOf("–", "♥", "♦", "♠"), "i" to listOf("↑", "∞"),
+        "j" to listOf("←"), "k" to listOf("→", "⌘"), "l" to listOf("≤", "⚡"),
+        "m" to listOf("·", "↓"), "n" to listOf("₦", "№", "↓"), "o" to listOf("°", "‰", "⌥"),
+        "p" to listOf("…", "§", "¶", "±"), "q" to listOf("«", "“"), "s" to listOf("$", "’", "★"),
+        "t" to listOf("™", "↪"), "u" to listOf("↑"), "v" to listOf("√"), "w" to listOf("»", "”"),
+        "x" to listOf("×", "✕", "✖"), "y" to listOf("¥"), "z" to listOf("⚡")
+    )
+
     fun getVariantsFor(label: String, upper: Boolean): List<String> {
         val base = PluginRepository.variants[label.lowercase()] ?: variantsMap[label.lowercase()] ?: currencyVariants[label] ?: listOf(label)
-        return if (upper) base.map { it.uppercase() } else base
+        val extras = extraVariants[label.lowercase()].orEmpty().filterNot { it == "☆" || it == "✧" }
+        val merged = (base + extras).distinct()
+        return if (upper) merged.map { it.uppercase() } else merged
     }
 }
 
@@ -946,7 +961,7 @@ object Translator {
 object EnglishVariants {
     /** Код → (название, пояснение). "en" — американский, как отдаёт сервис. */
     val LIST: List<Triple<String, String, String>> = listOf(
-        Triple("en", "English", "США"),
+        Triple("en", "English (UK)", "UK"),
         Triple("en-GB", "English", "Великобритания"),
         Triple("en-AU", "English", "Австралия"),
         Triple("en-CA", "English", "Канада"),

@@ -160,51 +160,51 @@ internal fun FontPage(settings: KeyboardSettings) {
             val name = withContext(Dispatchers.IO) { importCustomFont(context, uri) }
             if (name != null) {
                 KeyboardPrefs.saveCustomFont(context, name)
-                Toast.makeText(context, tr("Шрифт «{0}» применён", name), Toast.LENGTH_SHORT).show()
-            } else Toast.makeText(context, tr("Нужен корректный файл .ttf или .otf"), Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "Font ‘$name’ applied", Toast.LENGTH_SHORT).show()
+            } else Toast.makeText(context, "Choose a valid .ttf or .otf font file", Toast.LENGTH_LONG).show()
         }
     }
-    SettingsSection("Шрифт") {
+    SettingsSection("Font") {
         if (settings.skinPlugin.isNotEmpty()) {
             GroupItem {
                 Text(
-                    tr("У темы может быть свой шрифт — выбрать, какой важнее, можно в «Темы» → «Шрифт в этой теме»."),
+                    "This theme has its own font. Choose which font takes priority in Themes → Theme font.",
                     Modifier.padding(horizontal = 16.dp, vertical = 10.dp), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant
                 )
             }
         }
         ChoiceItem(
-            Icons.Rounded.TextFields, "Начертание",
-            if (settings.fontStyle == "CUSTOM") tr("Свой шрифт: {0}", settings.customFontName) else "Округлый — как на макете",
-            listOf("ROUNDED" to "Округлый", "SYSTEM" to "Системный", "SERIF" to "Serif", "MONOSPACE" to "Mono", "PIXEL" to "Пиксели"),
+            Icons.Rounded.TextFields, "Font family",
+            if (settings.fontStyle == "CUSTOM") "Custom font: ${settings.customFontName}" else "Rounded",
+            listOf("ROUNDED" to "Rounded", "QILKA" to "Qilka Bold", "SYSTEM" to "System", "SERIF" to "Serif", "MONOSPACE" to "Monospace", "PIXEL" to "Pixel"),
             settings.fontStyle
         ) { f -> KeyboardPrefs.edit(context) { putString("font_style", f) } }
         SliderItem(
-            icon = Icons.Rounded.FormatBold, title = "Толщина букв",
+            icon = Icons.Rounded.FormatBold, title = "Font weight",
             value = settings.fontWeight.toFloat(), range = 300f..900f, steps = 5,
             format = {
                 when (it.roundToInt() / 100 * 100) {
-                    300 -> tr("Тонкий"); 400 -> tr("Обычный"); 500 -> tr("Средний"); 600 -> tr("Полужирный"); 700 -> tr("Жирный"); 800 -> tr("Очень жирный")
-                    else -> tr("Чёрный")
+                    300 -> "Light"; 400 -> "Regular"; 500 -> "Medium"; 600 -> "Semi-bold"; 700 -> "Bold"; 800 -> "Extra-bold"
+                    else -> "Black"
                 }
             },
             onCommit = { v -> KeyboardPrefs.edit(context) { putInt("font_weight", (v / 100f).roundToInt() * 100) } }
         )
         SliderItem(
-            icon = Icons.Rounded.FormatSize, title = "Размер букв",
-            value = settings.keyLabelScale, range = 0.7f..1.4f,
+            icon = Icons.Rounded.FormatSize, title = "Text size",
+            value = settings.keyLabelScale, range = 0.7f..2f,
             format = { "${(it * 100).roundToInt()}%" },
             onCommit = { v -> KeyboardPrefs.edit(context) { putFloat("key_label_scale", v) } }
         )
         ActionItem(
             icon = Icons.Rounded.FontDownload,
-            title = "Загрузить свой шрифт",
-            subtitle = "Файл .ttf или .otf",
+            title = "Import a font",
+            subtitle = ".ttf or .otf file",
             onClick = { fontLauncher.launch("*/*") },
             trailing = if (settings.customFontName.isNotEmpty()) {
                 {
                     IconButton(onClick = { KeyboardPrefs.resetCustomFont(context) }) {
-                        Icon(Icons.Rounded.DeleteOutline, tr("Удалить шрифт"), tint = cs.error)
+                        Icon(Icons.Rounded.DeleteOutline, "Remove font", tint = cs.error)
                     }
                 }
             } else null
@@ -513,7 +513,7 @@ internal fun KeyboardSizePage(settings: KeyboardSettings) {
         SliderItem(
             icon = Icons.Rounded.Height, title = "Высота клавиш",
             // на планшете (от 600 dp) клавиши можно сделать заметно выше
-            value = settings.keyHeightDp, range = 32f..(if (LocalConfiguration.current.smallestScreenWidthDp >= 600) 96f else 68f),
+            value = settings.keyHeightDp, range = 32f..96f,
             format = { "${it.roundToInt()} dp" },
             onCommit = { v -> KeyboardPrefs.edit(context) { putFloat("key_height_dp", v) } }
         )

@@ -854,8 +854,8 @@ private fun SettingsTabButton(
 internal fun AppLanguageItem(settings: KeyboardSettings) {
     val context = LocalContext.current
     ChoiceItem(
-        Icons.Rounded.Translate, "Язык приложения", null,
-        listOf("SYSTEM" to "Как в системе", "ru" to "Русский", "en" to "English"), settings.appLanguage
+        Icons.Rounded.Translate, "App language", null,
+        listOf("en" to "English (UK)"), "en"
     ) { v -> KeyboardPrefs.edit(context) { putString("app_language", v) } }
 }
 

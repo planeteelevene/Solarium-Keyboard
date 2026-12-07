@@ -70,6 +70,7 @@ object UserVariants {
         val o = JSONObject()
         for ((k, v) in m) if (v.isNotEmpty()) o.put(k, JSONArray(v))
         KeyboardPrefs.edit(context) { putString(PREF, o.toString()) }
+        update(o.toString())
     }
 
     /** «$ ₽ €», «$₽€» или «$, ₽, €» → символы. Слитная строка без пробелов — по одному символу (с учётом эмодзи). */

@@ -35,6 +35,22 @@ class PredictionTest {
     }
 
     @Test
+    fun ukSpellingIsOfferedWithoutReplacingValidUserSpelling() {
+        val enGb = Languages.EN
+        val words = WordPredictorEngine.addEnglishContractions(
+            LinkedHashSet(File("src/main/assets/dict/en.txt").readLines().map { it.trim() }.filter { it.isNotEmpty() })
+        ).toList()
+        WordPredictorEngine.installDictionary(enGb, words)
+        WordPredictorEngine.clearUserData()
+        val result = requireNotNull(
+            WordPredictorEngine.predict("color", "", null, enGb, capitalizeNext = false, wholeWord = true)
+        )
+        assertEquals("color", result.chips[1].commitWord)
+        assertEquals("colour", result.chips[0].commitWord)
+        assertEquals(null, WordPredictorEngine.autoCorrectionFor("color", enGb, "NORMAL"))
+    }
+
+    @Test
     fun decayNeverUnlearnsWords() {
         val e = WordPredictorEngine
         assertEquals(50, e.decayedCount(100, 1, true))

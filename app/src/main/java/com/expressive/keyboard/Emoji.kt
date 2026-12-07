@@ -41,6 +41,36 @@ import java.util.concurrent.ConcurrentHashMap
 // Каталог и листы стилей собираются скриптом tools/emoji/build_emoji.py.
 // ============================================================================
 
+object SkinTone {
+    private const val KEY = "global_emoji_skin_tone"
+    private var loaded = false
+    var tone by mutableStateOf(0)
+        private set
+
+    fun load(context: Context) {
+        if (loaded) return
+        loaded = true
+        tone = runCatching { KeyboardPrefs.prefs(context).getInt(KEY, 0) }.getOrDefault(0)
+            .takeIf { it in 0x1F3FB..0x1F3FF } ?: 0
+    }
+
+    fun choose(context: Context, emoji: String) {
+        val modifiers = emoji.codePoints().toArray().filter { it in 0x1F3FB..0x1F3FF }
+        tone = modifiers.lastOrNull() ?: 0
+        loaded = true
+        KeyboardPrefs.edit(context) { putInt(KEY, tone) }
+    }
+
+    fun apply(item: EmojiItem?, emoji: String): String {
+        if (item == null || item.variants.isEmpty() || tone == 0) return emoji
+        if (emoji.codePoints().anyMatch { it in 0x1F3FB..0x1F3FF }) return emoji
+        return item.variants.firstOrNull { variant ->
+            val mods = variant.codePoints().toArray().filter { it in 0x1F3FB..0x1F3FF }
+            mods.isNotEmpty() && mods.all { it == tone }
+        } ?: emoji
+    }
+}
+
 @Immutable
 class EmojiItem(
     val emoji: String,
@@ -228,6 +258,7 @@ object EmojiCatalog {
 object EmojiStyles {
     const val SYSTEM = "SYSTEM"
     const val CUSTOM = "CUSTOM"
+    const val SAMSUNG = "SAMSUNG"
     private const val CELL = 64
     private const val GRID = 16
 
@@ -299,6 +330,11 @@ fun EmojiGlyph(emoji: String, size: Dp, style: String, font: FontFamily?, modifi
         }
     }
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
-        Text(emoji, fontSize = (size.value * 0.78f).sp, fontFamily = if (style == EmojiStyles.CUSTOM) font else null, maxLines = 1)
+        val glyphFont = when (style) {
+            EmojiStyles.CUSTOM -> font
+            EmojiStyles.SAMSUNG -> FontRepository.samsungEmoji(context)
+            else -> null
+        }
+        Text(emoji, fontSize = (size.value * 0.78f).sp, fontFamily = glyphFont, maxLines = 1)
     }
 }

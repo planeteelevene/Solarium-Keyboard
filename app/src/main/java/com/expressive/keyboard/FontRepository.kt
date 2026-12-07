@@ -150,6 +150,7 @@ object FontRepository {
         "SERIF" -> FontFamily.Serif
         "MONOSPACE" -> FontFamily.Monospace
         "PIXEL" -> pixel
+        "QILKA" -> qilka(context) ?: bundled(context) ?: FontFamily.SansSerif
         "CUSTOM" -> custom(context, s.customFontVersion) ?: bundled(context) ?: FontFamily.SansSerif
         else -> bundled(context) ?: FontFamily.SansSerif
     }
@@ -182,6 +183,38 @@ object FontRepository {
                 Font(R.font.pixelify, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
             }
         )
+    }
+
+    private var qilkaChecked = false
+    private var qilkaFont: FontFamily? = null
+
+    private fun qilka(context: Context): FontFamily? {
+        if (!qilkaChecked) {
+            qilkaChecked = true
+            qilkaFont = runCatching {
+                val path = "fonts/qilka-bold.otf"
+                val assets = context.applicationContext.assets
+                AndroidTypeface.createFromAsset(assets, path)
+                FontFamily(Font(path, assets, weight = FontWeight.Bold))
+            }.getOrNull()
+        }
+        return qilkaFont
+    }
+
+    private var samsungEmoji: FontFamily? = null
+    private var samsungEmojiChecked = false
+
+    fun samsungEmoji(context: Context): FontFamily? {
+        if (!samsungEmojiChecked) {
+            samsungEmojiChecked = true
+            samsungEmoji = runCatching {
+                val assets = context.applicationContext.assets
+                val path = "emoji/samsung/SamsungEmoji.ttf"
+                AndroidTypeface.createFromAsset(assets, path)
+                FontFamily(AndroidTypeface.createFromAsset(assets, path))
+            }.getOrNull()
+        }
+        return samsungEmoji
     }
 
     private var emojiVersion = -1L

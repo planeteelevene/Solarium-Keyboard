@@ -34,6 +34,9 @@ import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.text.InputType
+import android.text.Spannable
+import android.text.SpannableString
+import android.text.style.SuggestionSpan
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
@@ -443,8 +446,11 @@ class ComposeKeyboardService : InputMethodService(),
         val enabled = Languages.enabled(settings)
         kb.language = dataPrefs().getString("last_language", null)?.let { id -> enabled.firstOrNull { it.id == id } } ?: enabled.first()
         WordPredictorEngine.onDictionaryLoaded = { if (composing.isEmpty() || precomputedFor != composing) schedulePredictions() }
-        // ответ системной проверки пришёл, пока слово ещё набирается, — обновить подсказки
-        SystemSpell.onResult = { w -> if (composing == w || (composing.isEmpty() && tapWord?.word == w)) schedulePredictions() }
+        // Refresh the composing word when the system spell checker reports a misspelling.
+        SystemSpell.onResult = { w ->
+            if (composing == w) refreshComposingUnderline()
+            if (composing == w || (composing.isEmpty() && tapWord?.word == w)) schedulePredictions()
+        }
         WordPredictorEngine.prepare(this, kb.language)
         Cjk.prepare(this, kb.language)
         runCatching {
@@ -931,8 +937,6 @@ class ComposeKeyboardService : InputMethodService(),
             variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS ||
             variation == InputType.TYPE_TEXT_VARIATION_URI)
         val noSuggest = (type and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS) != 0
-        val capFlags = InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_CAP_WORDS or
-            InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
         // Minecraft's chat can retain the previous composing text when it is replaced.
         // Commit each key separately there so the editor never receives the prefix twice.
         val directTyping = info.packageName == "com.mojang.minecraftpe"
@@ -943,7 +947,10 @@ class ComposeKeyboardService : InputMethodService(),
             // многие приложения ставят «без подсказок» в обычные поля сообщений — из-за этого исправления
             // работали лишь в части приложений; по настройке исправляем везде, кроме паролей, почты и адресов
             autoCorrect = suggestions && (!noSuggest || settings.correctEverywhere),
-            autoCap = text && !password && !addressLike && (type and capFlags) != 0,
+            // универсальный сенсор регистра: капитализируем начало предложения во всех обычных текстовых
+            // полях, даже если приложение не просило (строки поиска часто без CAP_SENTENCES). Почта, адреса
+            // и пароли исключены — там заглавные только мешают; мастер-выключатель — настройка авто-капитализации
+            autoCap = text && !password && !addressLike,
             directTyping = directTyping
         )
     }
@@ -1020,12 +1027,14 @@ class ComposeKeyboardService : InputMethodService(),
      */
     private fun startsSentence(info: EditorInfo?): Boolean {
         val before = runCatching { currentInputConnection?.getTextBeforeCursor(64, 0) }.getOrNull()
-            ?: return (info?.initialCapsMode ?: 0) != 0 || (info?.initialSelStart ?: -1) == 0
+        if (before == null) return (info?.initialCapsMode ?: 0) != 0 || (info?.initialSelStart ?: -1) == 0
         return capsAfter(before)
     }
 
     private fun capsAfter(before: CharSequence): Boolean {
-        val trimmed = before.trimEnd()
+        // невидимые символы (нулевой пробел U+200B и прочие Cf) прозрачны для регистра: некоторые
+        // приложения (поиск WhatsApp) кладут их в пустое поле — без этого заглавная не включалась
+        val trimmed = before.trimEnd { it.isWhitespace() || it.category == CharCategory.FORMAT }
         if (trimmed.isEmpty()) return true
         if (before.lastOrNull() == '\n') return true
         // заглавная — только после знака конца предложения и пробела
@@ -1163,13 +1172,41 @@ class ComposeKeyboardService : InputMethodService(),
 
     private fun selectionStart(): Int = if (expSelStart < 0) -1 else min(expSelStart, expSelEnd)
 
+    private fun composingUnderline(word: String): CharSequence {
+        if (word.length < 2 || flags.isPassword || settings.incognito || !word.all(WordPredictorEngine::isWordChar)) return word
+        val lang = Languages.withUser(kb.language)
+        val result = if (systemSpellAllowed()) SystemSpell.cached(lang, word)?.takeIf { it.hasOpinion } else null
+        val misspelled = result?.let { it.typo && !it.inDictionary }
+            ?: if (precomputedFor == word) (precomputedOwn != null && precomputedOwn != word) else false
+        if (!misspelled) return word
+        val suggestions = result?.suggestions.orEmpty().take(5).toTypedArray()
+        val span = SuggestionSpan(this, suggestions, SuggestionSpan.FLAG_MISSPELLED)
+        return SpannableString(word).apply {
+            setSpan(span, 0, word.length, Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+    }
+
+    /** Повторно применяет подчёркивание опечатки к набираемому слову — но только когда ничего не выделено:
+        setComposingText затирает выделение, и выделенный текст заменялся бы набираемым словом. */
+    private fun refreshComposingUnderline() {
+        if (composing.isEmpty()) return
+        val ic = currentInputConnection ?: return
+        val selected = runCatching {
+            val ex = ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0)
+            if (ex != null && ex.selectionStart != ex.selectionEnd) return
+            ic.getSelectedText(0)?.toString()
+        }.getOrNull()
+        if (!selected.isNullOrEmpty()) return
+        runCatching { ic.setComposingText(composingUnderline(composing), 1) }
+    }
+
     private fun icSetComposing(ic: InputConnection, word: String) {
         tapWord = null
         if (composing.isEmpty() || composingStart < 0) composingStart = selectionStart()
         composing = word
         lastTypedChar = word.lastOrNull()
         if (composingStart >= 0) expect(composingStart + word.length) else expectUnknown()
-        ic.setComposingText(word, 1)
+        ic.setComposingText(composingUnderline(word), 1)
     }
 
     private fun icCommit(ic: InputConnection, text: String): Boolean {
@@ -1332,6 +1369,7 @@ class ComposeKeyboardService : InputMethodService(),
             val shortcutKey = word.lowercase()
             val shortcut = if (word.isNotEmpty()) PluginRepository.shortcuts[shortcutKey] else null
             val personalShortcut = if (word.isNotEmpty() && shortcut == null) WordPredictorEngine.personalShortcuts[shortcutKey] else null
+            val myShortcut = if (word.isNotEmpty() && shortcut == null && personalShortcut == null) WordPredictorEngine.myShortcuts[shortcutKey] else null
             val prev2 = if (flags.isPassword) "" else wordBeforePrevious(prev)
             val extra = if (ScriptHost.has("suggest")) ScriptHost.suggestions(word, prev) else emptyList()
             val snap = withContext(Dispatchers.Default) {
@@ -1350,11 +1388,15 @@ class ComposeKeyboardService : InputMethodService(),
             } else if (personalShortcut != null) {
                 // сокращение из личного словаря Android
                 chips[1] = SuggestionChipModel("→ " + personalShortcut.take(24), personalShortcut, isPrimary = true, isKeepExact = true)
+            } else if (myShortcut != null) {
+                // сокращение из настроек клавиатуры: тап разворачивает, пробел развернёт сам
+                chips[1] = SuggestionChipModel("→ " + myShortcut.replace('\n', ' ').take(24), myShortcut, isPrimary = true, isKeepExact = true)
             }
             kb.suggestions = chips
             precomputed = snap.autoCorrection
             precomputedOwn = snap.ownCorrection
             precomputedFor = snap.forWord
+            if (composing == snap.forWord) refreshComposingUnderline()
         }
     }
 
@@ -1790,18 +1832,22 @@ class ComposeKeyboardService : InputMethodService(),
         schedulePredictions()
     }
 
-    /** Автозамена сокращений из плагинов по пробелу. IPC к полю — только если есть сокращения с символами. */
+    /** Автозамена сокращений из плагинов и из настроек по пробелу. IPC к полю — только если есть сокращения с символами. */
     private fun tryExpandShortcut(ic: InputConnection): Boolean {
-        val map = PluginRepository.shortcuts
-        if (map.isEmpty() || flags.isPassword) return false
-        var token: String? = composing.takeIf { it.isNotEmpty() && map.containsKey(it.lowercase()) }
+        val pluginMap = PluginRepository.shortcuts
+        val myMap = WordPredictorEngine.myShortcuts
+        if ((pluginMap.isEmpty() && myMap.isEmpty()) || flags.isPassword) return false
+        var token: String? = composing.takeIf {
+            it.isNotEmpty() && (pluginMap.containsKey(it.lowercase()) || myMap.containsKey(it.lowercase()))
+        }
         if (token == null && PluginRepository.hasSymbolShortcuts && tokenHasSymbol) {
             val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
-            token = Regex("\\S+$").find(before)?.value?.takeIf { map.containsKey(it.lowercase()) }
+            token = Regex("\\S+$").find(before)?.value?.takeIf { pluginMap.containsKey(it.lowercase()) }
         }
         val t = token ?: return false
-        val template = map[t.lowercase()] ?: return false
-        val text = PluginTemplates.expand(template, clipboard = firstTextClip())
+        val key = t.lowercase()
+        val text = pluginMap[key]?.let { PluginTemplates.expand(it, clipboard = firstTextClip()) }
+            ?: myMap[key] ?: return false
         ic.beginBatchEdit()
         if (composing.isNotEmpty()) {
             ic.finishComposingText()
@@ -1812,7 +1858,8 @@ class ComposeKeyboardService : InputMethodService(),
         ic.commitText("$text ", 1)
         ic.endBatchEdit()
         expectUnknown()
-        undo = null
+        // разворот можно отменить подсказкой «↶», как обычную автозамену
+        undo = UndoAutoCorrectState(t, "$text ")
         autoSpace = false
         lastActionWasSpace = false
         lastCommittedWord = ""
@@ -1934,6 +1981,9 @@ class ComposeKeyboardService : InputMethodService(),
         val repeating = now - lastDeleteAt < 250L
         lastDeleteAt = now
         if (!repeating && resumeWordAfterDelete(ic)) return
+        // текст перед курсором читаем до ⌫: по оставшемуся знаку решаем, нужна ли заглавная
+        val beforeDelete = if (!repeating && expSelStart >= 0 && expSelStart == expSelEnd)
+            runCatching { ic.getTextBeforeCursor(4, 0) }.getOrNull() else null
         autoSpace = false
         tokenHasSymbol = true
         sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
@@ -1942,6 +1992,15 @@ class ComposeKeyboardService : InputMethodService(),
         }
         lastTypedChar = null
         if (expSelStart == 0) requestAutoCap()
+        // ⌫ до знака конца предложения — следующая буква заглавная; ⌫ самого знака — снова строчная
+        val charAfterDelete = beforeDelete?.dropLast(1)?.lastOrNull()
+        if (charAfterDelete != null && autoCapAllowed() && kb.shift != ShiftState.CAPS_LOCK) {
+            if (charAfterDelete in ".!?…") requestAutoCap()
+            else if (autoShift && kb.shift == ShiftState.SINGLE) {
+                kb.shift = ShiftState.OFF
+                autoShift = false
+            }
+        }
         schedulePredictions()
     }
 
@@ -2203,7 +2262,9 @@ class ComposeKeyboardService : InputMethodService(),
                 val typed = if (pi == null && ScriptHost.has("key") && !flags.isPassword) {
                     ScriptHost.filterKey(text) ?: return
                 } else text
-                if (typingShift == ShiftState.SINGLE && typed.any { isWordLetter(it) || it.isDigit() }) kb.shift = ShiftState.OFF
+                if (typingShift == ShiftState.SINGLE && typed.any { isWordLetter(it) || it.isDigit() }) {
+                    kb.shift = ShiftState.OFF
+                }
                 if (pi != null) {
                     if (kb.panel == ActivePanel.TRANSLATE) {
                         val c = translatorCursor()
@@ -2326,7 +2387,11 @@ class ComposeKeyboardService : InputMethodService(),
         lastCommittedWord = ""
         expectUnknown()
         val keyCode = if (direction > 0) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP
-        repeat(abs(direction).coerceAtMost(12)) { sendDownUpKeyEvents(keyCode) }
+        if (kb.shift == ShiftState.CAPS_LOCK) {
+            repeat(abs(direction).coerceAtMost(12)) {
+                sendChord(ic, keyCode, KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON)
+            }
+        } else repeat(abs(direction).coerceAtMost(12)) { sendDownUpKeyEvents(keyCode) }
         val now = SystemClock.uptimeMillis()
         if (now - lastCursorTickAt >= 32L) {
             lastCursorTickAt = now
@@ -2626,11 +2691,16 @@ class ComposeKeyboardService : InputMethodService(),
     }
 
     override fun commitEmoji(emoji: String) {
+        SkinTone.load(this)
+        val selectedTone = emoji.codePoints().toArray().any { it in 0x1F3FB..0x1F3FF }
+        val item = EmojiCatalog.item(emoji)
+        if (selectedTone && item != null) SkinTone.choose(this, emoji)
+        val committedEmoji = if (selectedTone) emoji else SkinTone.apply(item, emoji)
         deletedText = null
         if (settings.clipboardHideOnType && kb.clipOffer != null) clearClipOffer()
         HapticsEngine.keyPress(this, inputView, settings, false)
-        EmojiRecents.add(this, emoji)
-        commitText(emoji)
+        EmojiRecents.add(this, committedEmoji)
+        commitText(committedEmoji)
         // как в Gboard: выбрали эмодзи — сразу вернулись к буквам, не закрывая панель вручную
         if (settings.emojiReturnToKeyboard && (kb.panel == ActivePanel.EMOJI || kb.panel == ActivePanel.EMOJI_SEARCH)) {
             kb.panel = ActivePanel.KEYBOARD
@@ -2698,7 +2768,7 @@ class ComposeKeyboardService : InputMethodService(),
         }
         if (next == ActivePanel.VOICE) {
             kb.rambler = false
-            voice.start(kb.language)
+            voice.start(kb.language, autoStop = settings.voiceAutoStop)
         }
         // подсказки переводчика или обычного поля — по тому, куда теперь печатаем
         if (next == ActivePanel.TRANSLATE || old == ActivePanel.TRANSLATE) schedulePredictions()
@@ -2706,7 +2776,7 @@ class ComposeKeyboardService : InputMethodService(),
 
     override fun toggleVoice() {
         HapticsEngine.keyPress(this, inputView, settings, true)
-        if (voice.listening) voice.stop() else voice.start(kb.language, kb.rambler)
+        if (voice.activeSession) voice.stop() else voice.start(kb.language, kb.rambler, settings.voiceAutoStop)
     }
 
     override fun rambler() {
@@ -2717,7 +2787,7 @@ class ComposeKeyboardService : InputMethodService(),
         kb.rambler = true
         kb.panel = ActivePanel.VOICE
         kb.toolbarOpen = false
-        voice.start(kb.language, rambler = true)
+        voice.start(kb.language, rambler = true, autoStop = settings.voiceAutoStop)
     }
 
     override fun openSettings() {
@@ -2945,10 +3015,14 @@ class ComposeKeyboardService : InputMethodService(),
             }
             item.text?.toString()?.takeIf { it.isNotEmpty() }
         }.getOrNull()
-        val pasted = if (text == null || !flags.suggestions) {
+        var pasted = if (text == null || !flags.suggestions) {
             ic.performContextMenuAction(android.R.id.paste)
         } else {
             commitPastedText(text)
+        }
+        if (!pasted) {
+            val raw = runCatching { clipboardManager?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
+            if (!raw.isNullOrEmpty()) pasted = ic.commitText(raw, 1)
         }
         if (pasted && text != null && text.trim() == kb.clipOffer) clearClipOffer()
     }

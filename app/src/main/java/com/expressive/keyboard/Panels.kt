@@ -399,12 +399,16 @@ private data class EmojiSection(val id: String, val title: String, val icon: Str
 @Composable
 internal fun EmojiPanel(recents: List<String>, actions: KeyboardActions, settings: KeyboardSettings, palette: KeyPalette, font: FontFamily) {
     val context = LocalContext.current
+    SkinTone.load(context)
     val cats = EmojiCatalog.categories
     var variantsOf by remember { mutableStateOf<EmojiItem?>(null) }
     val style = settings.emojiStyle
     val glyphSize = settings.emojiSizeDp.dp
     val cellHeight = (settings.emojiSizeDp + 14f).dp
-    val emojiFont = remember(settings.emojiFontVersion) { FontRepository.emoji(context, settings.emojiFontVersion) }
+    val emojiFont = remember(settings.emojiFontVersion, style) {
+        if (style == EmojiStyles.SAMSUNG) FontRepository.samsungEmoji(context)
+        else FontRepository.emoji(context, settings.emojiFontVersion)
+    }
     val imageStyle = EmojiStyles.isImageStyle(style)
     val categorized = remember(cats, style, context) {
         cats.mapNotNull { category ->
@@ -454,6 +458,7 @@ internal fun EmojiPanel(recents: List<String>, actions: KeyboardActions, setting
                     (listOf(itemWithVariants.emoji) + itemWithVariants.variants).forEach { e ->
                         Box(
                             Modifier.size(cellHeight).clip(RoundedCornerShape(14.dp)).clickable {
+                                SkinTone.choose(context, e)
                                 actions.commitEmoji(e)
                                 variantsOf = null
                             },
@@ -506,7 +511,8 @@ internal fun EmojiPanel(recents: List<String>, actions: KeyboardActions, setting
                             ) { actions.commitEmoji(e) },
                             contentAlignment = Alignment.Center
                         ) {
-                            EmojiGlyph(e, glyphSize, style, emojiFont)
+                            val displayedEmoji = SkinTone.apply(item, e)
+                            EmojiGlyph(displayedEmoji, glyphSize, style, emojiFont)
                             if (item != null && item.variants.isNotEmpty() && item.emoji == e) {
                                 // точка в углу: у эмодзи есть тона кожи
                                 Box(
@@ -525,7 +531,7 @@ internal fun EmojiPanel(recents: List<String>, actions: KeyboardActions, setting
             }
         }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 6.dp, top = 2.dp),
+            modifier = Modifier.fillMaxWidth().height(48.dp).padding(start = 8.dp, end = 8.dp, bottom = 4.dp, top = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -544,9 +550,7 @@ internal fun EmojiPanel(recents: List<String>, actions: KeyboardActions, setting
                     ) { Icon(Icons.Rounded.Search, tr("Поиск эмодзи"), tint = palette.onLetter, modifier = Modifier.size(22.dp)) }
                 }
                 itemsIndexed(sections, key = { _, section -> section.id }) { i, section ->
-                    val slot = if (section.id == "recent") "emoji_recent" else
-                        "emoji_cat_${cats.indexOfFirst { it.id == section.id }}"
-                    EmojiTab(tab == i, palette, slot, section.icon, style, emojiFont) { openSection(i) }
+                    EmojiTab(tab == i, palette, section.id, section.title) { openSection(i) }
                 }
             }
             RepeatingBackspace(palette) { actions.deleteBackward() }
@@ -555,13 +559,32 @@ internal fun EmojiPanel(recents: List<String>, actions: KeyboardActions, setting
 }
 
 @Composable
-private fun EmojiTab(sel: Boolean, palette: KeyPalette, slot: String, icon: String, style: String, font: FontFamily?, onClick: () -> Unit) {
-    Box(
-        Modifier.size(width = 40.dp, height = 36.dp).clip(CircleShape)
-            .background(if (sel) palette.accentSoft else Color.Transparent).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
+private fun EmojiTab(sel: Boolean, palette: KeyPalette, categoryId: String, title: String, onClick: () -> Unit) {
+    val icon = when (categoryId) {
+        "recent" -> Icons.Rounded.History
+        "people" -> Icons.Rounded.People
+        "nature" -> Icons.Rounded.Pets
+        "food" -> Icons.Rounded.Restaurant
+        "travel" -> Icons.Rounded.Flight
+        "activities" -> Icons.Rounded.SportsSoccer
+        "objects" -> Icons.Rounded.Lightbulb
+        "symbols" -> Icons.Rounded.Favorite
+        "flags" -> Icons.Rounded.Flag
+        else -> Icons.Rounded.Mood
+    }
+    Column(
+        Modifier.width(40.dp).fillMaxHeight().clip(RoundedCornerShape(12.dp))
+            .background(if (sel) palette.accentSoft else Color.Transparent)
+            .clickable(onClickLabel = title, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        SlotIcon(slot, if (sel) palette.onAccentSoft else palette.onLetter, 22.dp) { EmojiGlyph(icon, 24.dp, style, font) }
+        Icon(icon, null, tint = if (sel) palette.onAccentSoft else palette.muted, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.height(2.dp))
+        Box(
+            Modifier.width(if (sel) 16.dp else 6.dp).height(2.dp).clip(CircleShape)
+                .background(if (sel) palette.accent else Color.Transparent)
+        )
     }
 }
 
@@ -875,11 +898,14 @@ internal fun VoicePanel(
     state: KeyboardState,
     actions: KeyboardActions,
     voice: VoiceInput,
+    settings: KeyboardSettings,
     palette: KeyPalette,
     font: FontFamily,
     spec: WavySpec
 ) {
+    val context = LocalContext.current
     val listening = voice.listening
+    var autoStop by remember(settings.voiceAutoStop) { mutableStateOf(settings.voiceAutoStop) }
     // вращение крутится только во время записи — в покое панель не перерисовывается каждый кадр
     val rotation = remember { Animatable(0f) }
     LaunchedEffect(listening) {
@@ -922,6 +948,24 @@ internal fun VoicePanel(
             fontFamily = font, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 2,
             overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
         )
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(palette.func.copy(alpha = 0.35f))
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Stop automatically", color = palette.onLetter, fontFamily = font, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text("Off: keep listening until you stop", color = palette.muted, fontFamily = font, fontSize = 11.sp)
+            }
+            Switch(
+                checked = autoStop,
+                onCheckedChange = { value ->
+                    autoStop = value
+                    voice.setAutoStop(value)
+                    KeyboardPrefs.edit(context) { putBoolean("voice_auto_stop", value) }
+                }
+            )
+        }
         if (!voice.permissionGranted) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PillButton(tr("Разрешить микрофон"), palette.accent, palette.onAccent, font) { actions.requestMicPermission() }
