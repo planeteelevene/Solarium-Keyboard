@@ -14,7 +14,7 @@ Highly customizable and extensible with plugins and JavaScript mods.
 
 ## Download
 
-Get the latest APK from [Releases](https://github.com/kotlalipopus/Expressive-Keyboard/releases/latest).
+Get the latest APK from [Releases](https://github.com/planeteelevene/Solarium-Keyboard/releases/latest).
 
 Requires Android 8.0 or newer.
 
@@ -35,7 +35,7 @@ Requires Android 8.0 or newer.
 
 ## Installation
 
-1. Download and install the APK from [Releases](https://github.com/kotlalipopus/Expressive-Keyboard/releases/latest).
+1. Download and install the APK from [Releases](https://github.com/planeteelevene/Solarium-Keyboard/releases/latest).
 2. Open the app and enable the keyboard in system settings.
 3. Select Expressive Keyboard as your input method.
 
@@ -49,9 +49,6 @@ Requires Android 8.0 or newer.
 | Network state | Checking whether Wi-Fi or mobile data is available before network requests |
 | Storage / media | Importing or exporting themes, custom layouts, or dictionary/backup files |
 | Notifications | Optional status or update alerts when enabled |
-
-Your typed text is not sent anywhere unless you use the translator yourself or install a mod
-that has both network and text-reading permissions.
 
 ## Plugins and mods
 
@@ -73,7 +70,7 @@ Install Android NDK (Side by side) version `28.2.13676358` from the Android Stud
 The APK will be in `app/build/outputs/apk/debug/`.
 
 To enable GIF search, put your own Giphy key into `GIPHY_API_KEY` in
-`app/src/main/java/com/expressive/keyboard/Common.kt`. Without a key, a built-in GIF set is used.
+`app/src/main/java/com/solarium/keyboard/Common.kt`. Without a key, a built-in GIF set is used.
 
 ## License
 
