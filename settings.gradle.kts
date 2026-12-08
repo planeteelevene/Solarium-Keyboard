@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ExpressiveKeyboard"
+rootProject.name = "SolariumKeyboard"
 include(":app")

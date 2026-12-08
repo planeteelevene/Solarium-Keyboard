@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Expressive Keyboard</string>
-    <string name="ime_name">Expressive Keyboard</string>
-    <string name="subtype_en">English (US)</string>
+    <string name="app_name">Solarium Keyboard</string>
+    <string name="ime_name">Solarium Keyboard</string>
+    <string name="subtype_en">English (UK)</string>
     <string name="subtype_ru">Русский</string>
     <string name="subtype_ar_eg">العربية (مصر)</string>
 </resources>

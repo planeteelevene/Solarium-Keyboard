@@ -71,7 +71,7 @@ static JSValue dispatch_host(JSContext *ctx, JSValueConst self, int argc, JSValu
 }
 
 JNIEXPORT jlong JNICALL
-Java_com_expressive_keyboard_QuickJsPluginRuntime_nativeCreate(JNIEnv *env, jobject owner) {
+Java_com_solarium_keyboard_QuickJsPluginRuntime_nativeCreate(JNIEnv *env, jobject owner) {
     jclass cls = (*env)->GetObjectClass(env, owner);
     jmethodID dispatch = (*env)->GetMethodID(env, cls, "dispatchHost", "(I[B)[B");
     if (!dispatch) return 0;
@@ -137,7 +137,7 @@ static jbyteArray response_bytes(JNIEnv *env, int failed, const char *text, size
 }
 
 JNIEXPORT jbyteArray JNICALL
-Java_com_expressive_keyboard_QuickJsPluginRuntime_nativeRun(
+Java_com_solarium_keyboard_QuickJsPluginRuntime_nativeRun(
         JNIEnv *env, jobject owner, jlong handle, jint mode, jbyteArray code, jstring filename, jlong budget) {
     PluginRuntime *plugin = (PluginRuntime *)(intptr_t)handle;
     JSContext *ctx = plugin->context;
@@ -209,7 +209,7 @@ Java_com_expressive_keyboard_QuickJsPluginRuntime_nativeRun(
 }
 
 JNIEXPORT void JNICALL
-Java_com_expressive_keyboard_QuickJsPluginRuntime_nativeClose(JNIEnv *env, jobject owner, jlong handle) {
+Java_com_solarium_keyboard_QuickJsPluginRuntime_nativeClose(JNIEnv *env, jobject owner, jlong handle) {
     (void)env;
     (void)owner;
     PluginRuntime *plugin = (PluginRuntime *)(intptr_t)handle;

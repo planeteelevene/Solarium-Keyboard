@@ -8,11 +8,11 @@
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <include domain="sharedpref" path="expressive_keyboard_v8_data.xml" />
-        <include domain="sharedpref" path="expressive_keyboard_v7_prefs.xml" />
+        <include domain="sharedpref" path="solarium_keyboard_v8_data.xml" />
+        <include domain="sharedpref" path="solarium_keyboard_v7_prefs.xml" />
     </cloud-backup>
     <device-transfer>
-        <include domain="sharedpref" path="expressive_keyboard_v8_data.xml" />
-        <include domain="sharedpref" path="expressive_keyboard_v7_prefs.xml" />
+        <include domain="sharedpref" path="solarium_keyboard_v8_data.xml" />
+        <include domain="sharedpref" path="solarium_keyboard_v7_prefs.xml" />
     </device-transfer>
 </data-extraction-rules>

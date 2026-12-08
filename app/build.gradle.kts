@@ -10,7 +10,7 @@ plugins {
 }
 
 android {
-    namespace = "com.expressive.keyboard"
+    namespace = "com.solarium.keyboard"
     compileSdk = 35
     ndkVersion = "28.2.13676358"
     externalNativeBuild {
@@ -20,11 +20,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.expressive.keyboard"
+        applicationId = "com.solarium.keyboard"
         minSdk = 26
         targetSdk = 35
-        versionCode = 42
-        versionName = "11.3.0"
+        versionCode = 43
+        versionName = "11.11.11"
         vectorDrawables {
             useSupportLibrary = true
         }

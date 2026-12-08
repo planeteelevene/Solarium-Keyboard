@@ -1,6 +1,6 @@
 # Сервис клавиатуры и экран настроек вызываются системой по имени
--keep class com.expressive.keyboard.ComposeKeyboardService { *; }
--keep class com.expressive.keyboard.MainActivity { *; }
+-keep class com.solarium.keyboard.ComposeKeyboardService { *; }
+-keep class com.solarium.keyboard.MainActivity { *; }
 
 # OkHttp (через Coil) ссылается на необязательные TLS-провайдеры
 -dontwarn org.conscrypt.**
@@ -11,7 +11,7 @@
 # Rhino (JavaScript модов): классы ищутся по имени через рефлексию
 -keep class !org.mozilla.javascript.tools.**, org.mozilla.javascript.** { *; }
 -dontwarn org.mozilla.javascript.**
--keep class com.expressive.keyboard.QuickJsPluginRuntime {
+-keep class com.solarium.keyboard.QuickJsPluginRuntime {
     native <methods>;
     byte[] dispatchHost(int, byte[]);
 }
