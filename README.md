@@ -20,19 +20,18 @@ Requires Android 8.0 or newer.
 
 ## Features
 
-- **Typing:** word suggestions, autocorrect, glide (swipe) typing
-- **Languages:** 90+ layouts; Chinese (Pinyin, simplified and traditional) and Japanese (Romaji → Kana) input; Indic scripts (InScript)
-- **Emoji:** all Unicode 16 emoji, search in English and Russian, skin tones, built-in styles (Twemoji, Noto, Blob, OpenMoji)
-- **First-run setup:** new users pick a theme, how many expressive shapes they want and which features to keep
-- **Designs:** Material 3 Expressive, Material 3 (Google guidelines), Liquid Glass, Classic, Neon, Neumorphism, Samsung-like, Nothing-like — one tap
-- **Shapes:** lots of shapes, accents only, or no shapes at all (Settings → Colors & background)
-- **App language:** Russian or English
-- **Panels:** emoji, GIFs, clipboard, translator, voice input
-- **Look:** Material You colors, themes and skins, custom fonts (.ttf/.otf), a photo from your gallery behind the keys
-- **Layout:** key height and corner radius, spacing, keyboard width, one-handed mode
-- **Feedback:** adjustable vibration and sound
-- **Privacy:** incognito mode; suggestions and dictionary learning are turned off in password fields
-- **Plugins and mods:** custom buttons, shortcuts, layouts, themes and JavaScript scripts that can draw and animate over the keyboard, press keys and change layouts on the fly
+- 📦 **Recent Highlights**
+
+**- Theming & Visual Polish:** Separate colour palettes for menus and the keyboard surface, a dedicated keyboard colour pick, manual number entry on sliders, rounded pill keys for Shift, Symbols, Delete, and Enter, bubbly pill styling for Microphone with matching colours, and a steady letters backdrop with lively motion when switching to symbols.
+**- Layout & Geometry:** Pinned 1–0 number row across Letters, Symbols, and Symbols 2 with balanced special-character backfilling, plus locked height, row geometry, and alignment across page switches with zero stretching.
+**- Typing & Cursor Control:** Omnidirectional free-roam cursor movement and two-way Shift + Spacebar text selection alongside Shift double-tap Caps Lock and new-sentence autocorrect.
+
+📦 **Core Features Included**
+
+**- Customisation & Mods:** Material You theming from your wallpaper or any colour you choose, custom button and emoji-tab icons, and JavaScript mods for custom panels, buttons, keys, events, and suggestions.
+**- Languages & Emoji:** Multi-language typing with frequency dictionaries, Pinyin, Kana, Hangul, and Telex, plus full Unicode 16 emoji with search and built-in styles.
+**- Gestures & Everyday Tools:** Spacebar swipe cursor control, Backspace swipe word deletion, one-handed mode, adaptive suggestions and auto-correction that learn your words, translator, GIFs, clipboard, and voice input.
+**- AND MORE.** 
 
 ## Installation
 
