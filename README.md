@@ -30,7 +30,7 @@ Requires Android 8.0 or newer.
 
 📦 **Core Features Included**
 
-**- Customisation & Mods:** Material You theming from your wallpaper or any colour you choose, custom button and emoji-tab icons, and JavaScript mods for custom panels, buttons, keys, events, and suggestions.
+**- Customisation & Mods:** 'Material You' theming from your wallpaper or any colour you choose, custom button rearrangement and emoji-tab icons, and JavaScript mods for custom panels, buttons, keys, events, and suggestions.
 
 **- Languages & Emoji:** Multi-language typing with frequency dictionaries, Pinyin, Kana, Hangul, and Telex, plus full Unicode 16 emoji with search and built-in styles.
 
