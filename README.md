@@ -43,7 +43,7 @@ Requires Android 8.0 or newer.
 
 1. Download and install the APK from [Releases](https://github.com/planeteelevene/Solarium-Keyboard/releases/latest).
 2. Open the app and enable the keyboard in system settings.
-3. Select Expressive Keyboard as your input method.
+3. Select 'Solarium Keyboard' as your input method.
 
 ## Permissions
 
