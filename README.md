@@ -20,7 +20,7 @@ Requires Android 8.0 or newer.
 
 ## Features
 
-- 📦 **Recent Highlights**
+📦 **Recent Highlights**
 
 **- Theming & Visual Polish:** Separate colour palettes for menus and the keyboard surface, a dedicated keyboard colour pick, manual number entry on sliders, rounded pill keys for Shift, Symbols, Delete, and Enter, bubbly pill styling for Microphone with matching colours, and a steady letters backdrop with lively motion when switching to symbols.
 **- Layout & Geometry:** Pinned 1–0 number row across Letters, Symbols, and Symbols 2 with balanced special-character backfilling, plus locked height, row geometry, and alignment across page switches with zero stretching.
