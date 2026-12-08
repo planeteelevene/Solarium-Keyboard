@@ -34,9 +34,9 @@ Requires Android 8.0 or newer.
 
 **- Languages & Emoji:** Multi-language typing with frequency dictionaries, Pinyin, Kana, Hangul, and Telex, plus full Unicode 16 emoji with search and built-in styles.
 
-**- Gestures & Everyday Tools:** Spacebar swipe cursor control, Backspace swipe word deletion, one-handed mode, adaptive suggestions and auto-correction that learn your words, translator, GIFs, clipboard, and voice input.
+**- Gestures & Everyday Tools:** Omnidirectional spacebar swipe cursor control, Backspace swipe word deletion, shift + spacebar text-selection, adaptive suggestions and auto-correction that learn your words, translator, GIFs, clipboard, and voice input.
 
-**- AND MORE.** 
+**- AND MANY MORE.** 
 
 
 ## Installation
