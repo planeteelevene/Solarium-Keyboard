@@ -11,6 +11,7 @@ plugins {
 
 android {
     namespace = "com.solarium.keyboard"
+    base.archivesName.set("Solarium-Keyboard")
     compileSdk = 35
     ndkVersion = "28.2.13676358"
     externalNativeBuild {
