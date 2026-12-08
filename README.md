@@ -46,6 +46,9 @@ Requires Android 8.0 or newer.
 | Internet | GIFs (Giphy), translator, downloading suggestion dictionaries, mods with the `network` permission |
 | Microphone | Voice input |
 | Vibration | Haptic feedback on key press |
+| Network state | Checking whether Wi-Fi or mobile data is available before network requests |
+| Storage / media | Importing or exporting themes, custom layouts, or dictionary/backup files |
+| Notifications | Optional status or update alerts when enabled |
 
 Your typed text is not sent anywhere unless you use the translator yourself or install a mod
 that has both network and text-reading permissions.
@@ -53,7 +56,7 @@ that has both network and text-reading permissions.
 ## Plugins and mods
 
 Plugins are imported in **Settings → Plugins and mods**. The format and JavaScript API are described
-in [PLUGINS.md](PLUGINS.md) (in Russian); examples live in [`app/src/main/assets/plugins`](app/src/main/assets/plugins).
+in [PLUGINS.md](PLUGINS.md) (in mostly English); examples live in [`app/src/main/assets/plugins`](app/src/main/assets/plugins).
 
 ## Building from source
 
@@ -61,7 +64,7 @@ You need Android Studio (or JDK 17 and Android SDK 35). The Expressive APIs come
 `material3:1.5.0-alpha13`, the newest version that still builds with compileSdk 35 and AGP 8.7.
 
 ```bash
-git clone https://github.com/kotlalipopus/Expressive-Keyboard.git
+git clone https://github.com/planeteelevene/Solarium-Keyboard.git
 cd Expressive-Keyboard
 ./gradlew assembleDebug
 ```
