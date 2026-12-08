@@ -63,7 +63,7 @@ in [PLUGINS.md](PLUGINS.md) (in mostly English); examples live in [`app/src/main
 
 ## Building from source
 
-You need Android Studio (or JDK 17 and Android SDK 35). The Expressive APIs come from
+You need 'Android Studio' (or JDK 17 and Android SDK 35). The Expressive APIs come from
 `material3:1.5.0-alpha13`, the newest version that still builds with compileSdk 35 and AGP 8.7.
 
 ```bash
@@ -72,7 +72,7 @@ cd Expressive-Keyboard
 ./gradlew assembleDebug
 ```
 
-Install Android NDK (Side by side) version `28.2.13676358` from the Android Studio SDK Manager to build QuickJS.
+Install 'Android NDK' (Side by side) version `28.2.13676358` from the Android Studio SDK Manager to build QuickJS.
 The APK will be in `app/build/outputs/apk/debug/`.
 
 To enable GIF search, put your own Giphy key into `GIPHY_API_KEY` in
