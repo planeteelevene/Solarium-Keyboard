@@ -20,24 +20,30 @@ Requires Android 8.0 or newer.
 
 ## Features
 
-- 📦 **Recent Highlights**
+📦 **Recent Highlights**
 
 **- Theming & Visual Polish:** Separate colour palettes for menus and the keyboard surface, a dedicated keyboard colour pick, manual number entry on sliders, rounded pill keys for Shift, Symbols, Delete, and Enter, bubbly pill styling for Microphone with matching colours, and a steady letters backdrop with lively motion when switching to symbols.
+
 **- Layout & Geometry:** Pinned 1–0 number row across Letters, Symbols, and Symbols 2 with balanced special-character backfilling, plus locked height, row geometry, and alignment across page switches with zero stretching.
+
 **- Typing & Cursor Control:** Omnidirectional free-roam cursor movement and two-way Shift + Spacebar text selection alongside Shift double-tap Caps Lock and new-sentence autocorrect.
 
 📦 **Core Features Included**
 
-**- Customisation & Mods:** Material You theming from your wallpaper or any colour you choose, custom button and emoji-tab icons, and JavaScript mods for custom panels, buttons, keys, events, and suggestions.
+**- Customisation & Mods:** 'Material You' theming from your wallpaper or any colour you choose, custom button rearrangement and emoji-tab icons, and JavaScript mods for custom panels, buttons, keys, events, and suggestions.
+
 **- Languages & Emoji:** Multi-language typing with frequency dictionaries, Pinyin, Kana, Hangul, and Telex, plus full Unicode 16 emoji with search and built-in styles.
-**- Gestures & Everyday Tools:** Spacebar swipe cursor control, Backspace swipe word deletion, one-handed mode, adaptive suggestions and auto-correction that learn your words, translator, GIFs, clipboard, and voice input.
-**- AND MORE.** 
+
+**- Gestures & Everyday Tools:** Omnidirectional spacebar swipe cursor control, Backspace swipe word deletion, shift + spacebar text-selection, adaptive suggestions and auto-correction that learn your words, translator, GIFs, clipboard, and voice input.
+
+**- AND MANY MORE.** 
+
 
 ## Installation
 
 1. Download and install the APK from [Releases](https://github.com/planeteelevene/Solarium-Keyboard/releases/latest).
 2. Open the app and enable the keyboard in system settings.
-3. Select Expressive Keyboard as your input method.
+3. Select 'Solarium Keyboard' as your input method.
 
 ## Permissions
 
@@ -57,7 +63,7 @@ in [PLUGINS.md](PLUGINS.md) (in mostly English); examples live in [`app/src/main
 
 ## Building from source
 
-You need Android Studio (or JDK 17 and Android SDK 35). The Expressive APIs come from
+You need 'Android Studio' (or JDK 17 and Android SDK 35). The Expressive APIs come from
 `material3:1.5.0-alpha13`, the newest version that still builds with compileSdk 35 and AGP 8.7.
 
 ```bash
@@ -66,7 +72,7 @@ cd Expressive-Keyboard
 ./gradlew assembleDebug
 ```
 
-Install Android NDK (Side by side) version `28.2.13676358` from the Android Studio SDK Manager to build QuickJS.
+Install 'Android NDK' (Side by side) version `28.2.13676358` from the Android Studio SDK Manager to build QuickJS.
 The APK will be in `app/build/outputs/apk/debug/`.
 
 To enable GIF search, put your own Giphy key into `GIPHY_API_KEY` in
