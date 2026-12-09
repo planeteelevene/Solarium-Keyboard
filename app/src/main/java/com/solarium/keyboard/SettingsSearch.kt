@@ -1,9 +1,9 @@
 package com.solarium.keyboard
 
-/** Search over the settings on the main screen: an entry → the section it belongs to. */
+/** Search over the settings on the main screen: an entry → the section it belongs to with its breadcrumb path. */
 object SettingsSearch {
-    private val index: List<Pair<String, SettingsPage>> = buildList {
-        fun add(page: SettingsPage, vararg titles: String) = titles.forEach { add(it to page) }
+    private val index: List<Triple<String, SettingsPage, String>> = buildList {
+        fun add(page: SettingsPage, vararg titles: String) = titles.forEach { add(Triple(it, page, page.title)) }
         add(SettingsPage.THEMES, "Minecraft", "Samsung", "Nothing", "Liquid glass", "Neumorphism", "Neon", "Theme settings",
             "Create a theme", "Your own theme", "Import a theme", "Key blur", "Glass grain", "Tint with my accent colour",
             "Light or dark", "Dark theme", "AMOLED", "Font in this theme", "Key corner radius in the theme")
@@ -37,7 +37,7 @@ object SettingsSearch {
             "Punctuation after a space", "Space after punctuation", "Claude API key", "Gemini key", "OpenAI key", "Groq key", "OpenRouter key", "Fix provider", "Add your own service", "Test connection",
             "AI text correction", "Capital at the start of a sentence", "Full stop on double space", "Two hyphens make an em dash", "Em dash", "Incognito", "Correct in all apps", "Dynamic key zones")
         add(SettingsPage.GESTURES, "Instant input", "Glide typing", "Finger trail", "Swipe up on a key", "Long-press on space",
-            "Key swipe sensitivity", "Send with a long press on Enter", "Enter long-press delay", "Paired brackets", "Swipe on space", "Free-roam space bar cursor", "Swipe in any direction", "Swipe left on ⌫", "Long-press delay")
+            "Key swipe sensitivity", "Send with a long press on Enter", "Enter long-press delay", "Paired symbols", "Swipe on space", "Free-roam space bar cursor", "Swipe in any direction", "Swipe left on ⌫", "Long-press delay")
         add(SettingsPage.CLIPBOARD, "Clipboard history", "How long to keep", "Number of entries", "Screenshots to clipboard", "GIPHY API key", "KLIPY key", "Pinned at the top")
         add(SettingsPage.FEEDBACK, "Vibrate on tap", "Response style", "Duration", "Strength", "Keypress sound", "Volume", "Custom keypress sound")
         add(SettingsPage.PLUGINS, "Import from a file", "Import from the clipboard", "Save a sample mod (.js)", "Save a sample plugin")
@@ -45,13 +45,14 @@ object SettingsSearch {
         add(SettingsPage.HOME, "Classic settings view", "Keyboard preview")
     }
 
-    fun find(query: String): List<Pair<String, SettingsPage>> {
+    fun find(query: String): List<Triple<String, SettingsPage, String>> {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return emptyList()
         val pages = SettingsPage.entries.filter { it != SettingsPage.HOME && it != SettingsPage.THEME_EDITOR }
             .filter { tr(it.title).lowercase().contains(q) || tr(it.subtitle).lowercase().contains(q) || it.title.lowercase().contains(q) }
-            .map { tr(it.title) to it }
-        val items = index.filter { (t, _) -> tr(t).lowercase().contains(q) || t.lowercase().contains(q) }.map { (t, p) -> tr(t) to p }
-        return (pages + items).distinct().take(30)
+            .map { Triple(tr(it.title), it, tr(it.title)) }
+        val items = index.filter { (t, _, p) -> tr(t).lowercase().contains(q) || t.lowercase().contains(q) || tr(p).lowercase().contains(q) }
+            .map { (t, page, path) -> Triple(tr(t), page, tr(path)) }
+        return (pages + items).distinctBy { it.first }.take(30)
     }
 }

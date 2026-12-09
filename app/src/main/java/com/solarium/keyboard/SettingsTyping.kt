@@ -184,12 +184,6 @@ internal fun TypingPage(settings: KeyboardSettings, part: SettingsPage) {
             format = { "${(it * 100).roundToInt()}%" },
             onCommit = { v -> KeyboardPrefs.edit(context) { putFloat("flick_sensitivity", v) } }
         )
-        SliderItem(
-            icon = Icons.Rounded.Timer, title = "Long-press delay",
-            value = settings.longPressMs, range = 180f..700f,
-            format = { "${it.roundToInt()} " + tr("ms") },
-            onCommit = { v -> KeyboardPrefs.edit(context) { putFloat("long_press_ms", v) } }
-        )
         ToggleItem(Icons.AutoMirrored.Rounded.Backspace, "Swipe left on ⌫", "Deletes whole words", settings.backspaceSwipe) {
             KeyboardPrefs.edit(context) { putBoolean("backspace_swipe", it) }
         }
@@ -261,7 +255,7 @@ internal fun TypingPage(settings: KeyboardSettings, part: SettingsPage) {
         ) { KeyboardPrefs.edit(context) { putBoolean("inline_calculator", it) } }
     }
     if (part == SettingsPage.GESTURES) SettingsSection("Conveniences") {
-        ToggleItem(Icons.Rounded.DataArray, "Paired brackets", "( [ { « are closed straight away, with the cursor inside", settings.autoPair) {
+        ToggleItem(Icons.Rounded.DataArray, "Paired symbols", "( [ { « \" ' are closed straight away, with the cursor inside", settings.autoPair) {
             KeyboardPrefs.edit(context) { putBoolean("auto_pair", it) }
         }
         ToggleItem(Icons.Rounded.SwipeDown, "Swipe down to hide", "Swipe down on the suggestion row and the keyboard hides", settings.swipeDownHide) {

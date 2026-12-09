@@ -148,7 +148,7 @@ import kotlin.math.sqrt
 // ============================================================================
 
 /** What is currently in the bar above the keyboard. */
-internal enum class HeaderMode { TOOLS, CANDIDATES, INLINE, OFFER, CALCULATION, SUGGESTIONS }
+internal enum class HeaderMode { TOOLS, CANDIDATES, INLINE, OFFER, CALCULATION, SUGGESTIONS, EMOJI_SEARCH }
 
 @Composable
 internal fun HeaderBar(
@@ -186,7 +186,7 @@ internal fun HeaderBar(
     // an empty field — the functions menu instead of suggestions
     // in the translator — suggestions for the word being typed there
     val translating = panel == ActivePanel.TRANSLATE && settings.showSuggestions
-    val tools = !showCandidates && offer == null && inline == null &&
+    val tools = !state.emojiSearchActive && !showCandidates && offer == null && inline == null &&
         (state.toolbarOpen || (!translating && (panel != ActivePanel.KEYBOARD || !settings.showSuggestions || (state.fieldEmpty && !state.toolsDismissed && !settings.pinnedTools))))
     val headerH = (if (settings.landscape) settings.headerHeightDp - 8f else settings.headerHeightDp).dp
     val button = headerH - 2.dp
@@ -197,10 +197,10 @@ internal fun HeaderBar(
         else CookieButton(spec, palette.accent, button, onClick, onLong, content)
     }
     val context = LocalContext.current
-    // “full width for suggestions”: while there are words in the bar, the menu and microphone buttons step aside
+    val isEmojiSearch = state.emojiSearchActive && panel == ActivePanel.KEYBOARD
     val wordsShown = panel == ActivePanel.KEYBOARD && !tools && !showCandidates && inline == null && offer == null &&
         state.suggestions.any { !it.isEmpty }
-    val sideHidden = settings.suggestionsFullWidth && wordsShown
+    val sideHidden = (settings.suggestionsFullWidth && wordsShown) || isEmojiSearch
     Row(
         modifier = Modifier.fillMaxWidth().height(headerH),
         verticalAlignment = Alignment.CenterVertically,
@@ -248,6 +248,7 @@ internal fun HeaderBar(
             contentAlignment = Alignment.Center
         ) {
             val mode = when {
+                state.emojiSearchActive && panel == ActivePanel.KEYBOARD -> HeaderMode.EMOJI_SEARCH
                 showCalculation -> HeaderMode.CALCULATION
                 tools -> HeaderMode.TOOLS
                 showCandidates -> HeaderMode.CANDIDATES
@@ -259,6 +260,7 @@ internal fun HeaderBar(
             // one during the transition — two copies flickered on top of each other
             val content: @Composable (HeaderMode) -> Unit = { m ->
                 when (m) {
+                    HeaderMode.EMOJI_SEARCH -> EmojiSearchBarInHeader(state, actions, palette, font, settings)
                     HeaderMode.TOOLS -> ToolbarPill(state, actions, settings, palette)
                     HeaderMode.CANDIDATES -> CandidateStrip(candidates, actions, palette, font)
                     HeaderMode.INLINE -> inline?.let { InlineSuggestionStrip(it) }
@@ -822,45 +824,44 @@ internal fun ToolbarPill(state: KeyboardState, actions: KeyboardActions, setting
         }
     }
 
-    // the gesture is on the whole row: the row's coordinates do not change when the buttons swap places
     val gapPx = with(LocalDensity.current) { 2.dp.toPx() }
     BoxWithConstraints(Modifier.fillMaxWidth().height(44.dp).chipBackground(chipStyle, palette.func, CircleShape)) {
-    val minWidth = maxWidth
-    Row(
-        // few buttons — they sit centred; many — the row scrolls
-        modifier = Modifier.fillMaxHeight().horizontalScroll(rememberScrollState()).widthIn(min = minWidth).padding(horizontal = 4.dp)
-            .pointerInput(ids, toolbarLayout) {
-                if (toolbarLayout != null) return@pointerInput
-                // rearranging starts right away: a short hold (200 ms) lifts the button instead of a long press.
-                // Movement before the hold — scrolling the row, we leave it alone
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val dragStarted = withTimeoutOrNull(200L) {
-                        while (true) {
-                            val e = awaitPointerEvent()
-                            if (e.changes.none { it.pressed }) return@withTimeoutOrNull false
-                            // the finger moved or scrolling took the event — this is not a rearrangement but a row scroll
-                            val change = e.changes.firstOrNull { it.id == down.id } ?: continue
-                            if (change.isConsumed || change.positionChange() != Offset.Zero) return@withTimeoutOrNull false
-                        }
-                        @Suppress("UNREACHABLE_CODE") false
-                    } ?: true
-                    if (!dragStarted) return@awaitEachGesture
-                    // lifting the button: as in the old onDragStart
-                    val used = order.size * step - gapPx
-                    val offset = max(0f, (size.width - used) / 2f)
-                    val i = ((down.position.x - offset) / step).toInt()
-                    dragging = order.getOrNull(i) ?: return@awaitEachGesture
-                    dragDx = 0f
-                    nudges.clear()
-                    settleTo = null
-                    actions.keyTick()
-                    try {
-                        while (true) {
-                            val e = awaitPointerEvent()
-                            val change = e.changes.firstOrNull { it.id == down.id } ?: break
-                            if (!change.pressed) break
-                            val amount = change.positionChange()
+        val minWidth = maxWidth
+        Row(
+                // few buttons — they sit centred; many — the row scrolls
+                modifier = Modifier.fillMaxHeight().horizontalScroll(rememberScrollState()).widthIn(min = minWidth).padding(horizontal = 4.dp)
+                    .pointerInput(ids, toolbarLayout) {
+                        if (toolbarLayout != null) return@pointerInput
+                        // rearranging starts right away: a short hold (200 ms) lifts the button instead of a long press.
+                        // Movement before the hold — scrolling the row, we leave it alone
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val dragStarted = withTimeoutOrNull(200L) {
+                                while (true) {
+                                    val e = awaitPointerEvent()
+                                    if (e.changes.none { it.pressed }) return@withTimeoutOrNull false
+                                    // the finger moved or scrolling took the event — this is not a rearrangement but a row scroll
+                                    val change = e.changes.firstOrNull { it.id == down.id } ?: continue
+                                    if (change.isConsumed || change.positionChange() != Offset.Zero) return@withTimeoutOrNull false
+                                }
+                                @Suppress("UNREACHABLE_CODE") false
+                            } ?: true
+                            if (!dragStarted) return@awaitEachGesture
+                            // lifting the button: as in the old onDragStart
+                            val used = order.size * step - gapPx
+                            val offset = max(0f, (size.width - used) / 2f)
+                            val i = ((down.position.x - offset) / step).toInt()
+                            dragging = order.getOrNull(i) ?: return@awaitEachGesture
+                            dragDx = 0f
+                            nudges.clear()
+                            settleTo = null
+                            actions.keyTick()
+                            try {
+                                while (true) {
+                                    val e = awaitPointerEvent()
+                                    val change = e.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) break
+                                    val amount = change.positionChange()
                             change.consume()
                             val id = dragging ?: break
                             dragDx += amount.x
@@ -959,7 +960,7 @@ internal fun ToolbarPill(state: KeyboardState, actions: KeyboardActions, setting
             }
         }
     }
-    }
+  }
 }
 
 @Composable

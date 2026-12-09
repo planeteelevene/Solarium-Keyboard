@@ -236,6 +236,10 @@ object IconStore {
 /** A slot's icon: the user's own (picture/text) or the built-in default. */
 @Composable
 fun SlotIcon(slot: String, tint: Color, size: Dp, default: @Composable () -> Unit) {
+    if (slot == "clipboard") {
+        ClipboardNoteIcon(tint, size)
+        return
+    }
     when (val c = IconStore.get(slot)) {
         null -> default()
         is CustomIcon.Label -> IconLabel(c.text, tint, size)
@@ -257,7 +261,7 @@ internal val NAMED_ICONS: Map<String, ImageVector> by lazy {
     mapOf(
         "translate" to Icons.Rounded.Translate, "search" to Icons.Rounded.Search, "star" to Icons.Rounded.Star,
         "heart" to Icons.Rounded.Favorite, "settings" to Icons.Rounded.Settings, "mic" to Icons.Rounded.Mic,
-        "clipboard" to Icons.Rounded.ContentPaste, "copy" to Icons.Rounded.ContentCopy, "cut" to Icons.Rounded.ContentCut,
+        "copy" to Icons.Rounded.ContentCopy, "cut" to Icons.Rounded.ContentCut,
         "undo" to Icons.AutoMirrored.Rounded.Undo, "redo" to Icons.AutoMirrored.Rounded.Redo, "calc" to Icons.Rounded.Calculate,
         "text" to Icons.Rounded.TextFields, "code" to Icons.Rounded.Code, "link" to Icons.Rounded.Link,
         "time" to Icons.Rounded.Schedule, "date" to Icons.Rounded.Today, "music" to Icons.Rounded.MusicNote,
@@ -282,6 +286,7 @@ internal val NAMED_ICONS: Map<String, ImageVector> by lazy {
 fun SpecIcon(spec: String, tint: Color, size: Dp) {
     when {
         spec == "@layout_swap" -> SlotIcon("layout_swap", tint, size) { LayoutSwapIcon(tint, size) }
+        spec == "@clipboard" -> ClipboardNoteIcon(tint, size)
         spec == "@globe" -> GlyphIcon(Glyph.GLOBE, tint, size)
         spec == "@backspace" -> GlyphIcon(Glyph.BACKSPACE, tint, size)
         spec == "@enter" -> GlyphIcon(Glyph.RETURN, tint, size)
@@ -294,6 +299,21 @@ fun SpecIcon(spec: String, tint: Color, size: Dp) {
             if (img != null) Image(img, null, Modifier.size(size), colorFilter = if (spec.endsWith("#tint")) ColorFilter.tint(tint) else null)
         }
         else -> IconLabel(spec, tint, size)
+    }
+}
+
+@Composable
+fun ClipboardNoteIcon(color: Color, size: Dp) {
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(size)) {
+            val u = this.size.minDimension / 24f
+            val stroke = Stroke(width = 1.8f * u, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            drawRoundRect(color, Offset(4f * u, 4f * u), Size(16f * u, 18f * u), androidx.compose.ui.geometry.CornerRadius(2.5f * u, 2.5f * u), style = stroke)
+            drawRoundRect(color, Offset(8.5f * u, 2.5f * u), Size(7f * u, 3f * u), androidx.compose.ui.geometry.CornerRadius(1f * u, 1f * u))
+            drawLine(color, Offset(7.5f * u, 10f * u), Offset(16.5f * u, 10f * u), 1.6f * u, StrokeCap.Round)
+            drawLine(color, Offset(7.5f * u, 14f * u), Offset(16.5f * u, 14f * u), 1.6f * u, StrokeCap.Round)
+            drawLine(color, Offset(7.5f * u, 18f * u), Offset(13f * u, 18f * u), 1.6f * u, StrokeCap.Round)
+        }
     }
 }
 

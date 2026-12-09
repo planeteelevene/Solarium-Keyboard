@@ -469,12 +469,6 @@ internal fun LayoutEditorPage(settings: KeyboardSettings) {
             "a new key after the selected one; added keys can be removed."
     )
     SettingsSection("Layout") {
-        if (languages.size > 1) {
-            ChoiceItem(
-                Icons.Rounded.SwapHoriz, "Language", null,
-                languages.map { it.id to it.displayTitle() }, lang.id
-            ) { langId = it; selected = null }
-        }
         ChoiceItem(
             Icons.Rounded.SwapHoriz, "Page", null,
             listOf("0" to "Letters", "1" to "Symbols", "2" to "Symbols 2"), page.toString()

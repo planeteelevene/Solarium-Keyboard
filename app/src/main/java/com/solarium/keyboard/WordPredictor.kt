@@ -2593,7 +2593,7 @@ object WordPredictorEngine {
         val b = words.getOrElse(1) { "" }
         val c = words.getOrElse(2) { "" }
         val left = if (undo != null) {
-            SuggestionChipModel("↶ ${undo.originalWord}", undo.originalWord, isUndo = true)
+            SuggestionChipModel("◀ ${undo.originalWord}", undo.originalWord, isUndo = true)
         } else SuggestionChipModel(b, b)
         val right = if (undo != null) SuggestionChipModel(b, b) else SuggestionChipModel(c, c)
         return PredictionSnapshot(listOf(left, SuggestionChipModel(a, a, isPrimary = true), right), null, "")

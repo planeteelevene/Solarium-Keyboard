@@ -162,9 +162,11 @@ internal fun LanguagesPage(settings: KeyboardSettings) {
     val enabled = Languages.enabled(settings)
     val dictVersion = Dictionaries.version
     val status = Dictionaries.status
-    var query by remember { mutableStateOf("") }
+    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var layoutFor by remember { mutableStateOf<String?>(null) }
     var showAll by remember { mutableStateOf(false) }
+
+    PillField(query, { query = it }, "Search: German, Deutsch, de…", Icons.Rounded.Search, tonal = true)
 
     fun save(list: List<KeyboardLanguage>) =
         KeyboardPrefs.edit(context) { putString("languages", list.joinToString(",") { it.id }) }
@@ -216,17 +218,6 @@ internal fun LanguagesPage(settings: KeyboardSettings) {
     }
     if (enabled.any { it.id == "my" }) MyanmarOrderSection(settings)
     SettingsSection("Add a language", keywords = listOf("import", "custom", "file", "json", "layout")) {
-        GroupItem {
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().padding(12.dp),
-                shape = RoundedCornerShape(24.dp),
-                placeholder = { Text(tr("Search: German, Deutsch, de…")) },
-                leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                singleLine = true
-            )
-        }
         // any language of the user's own: a .json layout file or the same JSON pasted as text
         LanguageImportActions { added ->
             save((enabled + added).distinctBy { it.id })
@@ -899,12 +890,6 @@ internal fun MyWordsPage(settings: KeyboardSettings) {
     // ярлыки больше не закреплены наверху страницы: они живут в списке внизу,
     // и новое сохранение появляется ниже, а не всплывает над «Add words»
     var editingShortcut by remember { mutableStateOf<String?>(null) }
-    if (langs.size > 1) {
-        ChoiceItem(
-            Icons.Rounded.Language, "Language", null,
-            langs.map { it.id to it.spaceLabel }, lang.id
-        ) { langId = it }
-    }
     SettingsSection(null) {
         Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
             Surface(
@@ -1046,7 +1031,7 @@ internal fun MyWordsPage(settings: KeyboardSettings) {
     }
 }
 
-/** The “Add words” dialogue: a shortcut and the full text it expands into. */
+/** The “Add words” dialogue: full text above and shortcut below with clear labels. */
 @Composable
 private fun AddWordsDialog(
     initialShortcut: String = "",
@@ -1060,15 +1045,18 @@ private fun AddWordsDialog(
         onDismissRequest = onDismiss,
         title = { Text(tr("Add words")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = short, onValueChange = { short = it }, singleLine = true,
-                    placeholder = { Text(tr("Shortcut: for example, omw")) },
-                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(tr("Full text"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                 OutlinedTextField(
                     value = phrase, onValueChange = { phrase = it },
                     placeholder = { Text(tr("Full text: for example, on my way")) },
+                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(tr("Shortcut"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                OutlinedTextField(
+                    value = short, onValueChange = { short = it }, singleLine = true,
+                    placeholder = { Text(tr("Shortcut: for example, omw")) },
                     shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
                 )
             }

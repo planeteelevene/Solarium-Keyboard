@@ -148,7 +148,8 @@ import kotlin.math.sqrt
 
 private val OFFER_BREAKERS = setOf(KeyType.CHARACTER, KeyType.SPACE, KeyType.BACKSPACE, KeyType.ENTER)
 
-private val PAIRS = mapOf('(' to ')', '[' to ']', '{' to '}', '«' to '»')
+private val PAIRS = mapOf('(' to ')', '[' to ']', '{' to '}', '«' to '»', '"' to '”', '\'' to '’')
+private val OPEN_PAIRS = mapOf('(' to ')', '[' to ']', '{' to '}', '«' to '»', '“' to '”', '‘' to '’')
 
 /** The input field could not be determined — keep the symbols page until the nearest window restart. */
 private const val KEEP_PAGE_ANY_FIELD = "*"
@@ -1353,7 +1354,7 @@ class ComposeKeyboardService : InputMethodService(),
             val shown = d.trim().replace(Regex("\\s+"), " ").let { if (it.length > 18) "…" + it.takeLast(17) else it }
             kb.suggestions = listOf(
                 SuggestionChipModel.EMPTY,
-                SuggestionChipModel("↶ $shown", RESTORE_DELETED, isPrimary = true),
+                SuggestionChipModel("◀ $shown", RESTORE_DELETED, isPrimary = true),
                 SuggestionChipModel.EMPTY
             )
             return
@@ -1402,10 +1403,9 @@ class ComposeKeyboardService : InputMethodService(),
             // Context requests to the app and mod execution aren't needed for intermediate key presses.
             delay(24L)
             val touches = touchesOf(word)
-            val shortcutKey = word.lowercase()
-            val shortcut = if (word.isNotEmpty()) PluginRepository.shortcuts[shortcutKey] else null
-            val personalShortcut = if (word.isNotEmpty() && shortcut == null) WordPredictorEngine.personalShortcuts[shortcutKey] else null
-            val myShortcut = if (word.isNotEmpty() && shortcut == null && personalShortcut == null) WordPredictorEngine.myShortcuts[shortcutKey] else null
+            val shortcut = if (word.isNotEmpty()) PluginRepository.shortcuts[word] ?: PluginRepository.shortcuts[word.lowercase()] else null
+            val personalShortcut = if (word.isNotEmpty() && shortcut == null) WordPredictorEngine.personalShortcuts[word] ?: WordPredictorEngine.personalShortcuts[word.lowercase()] else null
+            val myShortcut = if (word.isNotEmpty() && shortcut == null && personalShortcut == null) WordPredictorEngine.myShortcuts[word] ?: WordPredictorEngine.myShortcuts[word.lowercase()] else null
             val prev2 = if (flags.isPassword) "" else wordBeforePrevious(prev)
             val extra = if (ScriptHost.has("suggest")) ScriptHost.suggestions(word, prev) else emptyList()
             val snap = withContext(Dispatchers.Default) {
@@ -1420,13 +1420,13 @@ class ComposeKeyboardService : InputMethodService(),
             if (shortcut != null) {
                 // a plugin shortcut is shown as the primary suggestion
                 val expanded = PluginTemplates.expand(shortcut, clipboard = firstTextClip())
-                chips[1] = SuggestionChipModel("→ " + expanded.replace('\n', ' ').take(24), expanded, isPrimary = true, isKeepExact = true)
+                chips[1] = SuggestionChipModel("➜ " + expanded.replace('\n', ' ').take(24), expanded, isPrimary = true, isKeepExact = true)
             } else if (personalShortcut != null) {
                 // a shortcut from the Android personal dictionary
-                chips[1] = SuggestionChipModel("→ " + personalShortcut.take(24), personalShortcut, isPrimary = true, isKeepExact = true)
+                chips[1] = SuggestionChipModel("➜ " + personalShortcut.take(24), personalShortcut, isPrimary = true, isKeepExact = true)
             } else if (myShortcut != null) {
                 // a shortcut from the keyboard settings: a tap expands it, a space will expand it itself
-                chips[1] = SuggestionChipModel("→ " + myShortcut.replace('\n', ' ').take(24), myShortcut, isPrimary = true, isKeepExact = true)
+                chips[1] = SuggestionChipModel("➜ " + myShortcut.replace('\n', ' ').take(24), myShortcut, isPrimary = true, isKeepExact = true)
             }
             kb.suggestions = chips
             precomputed = snap.autoCorrection
@@ -1753,6 +1753,51 @@ class ComposeKeyboardService : InputMethodService(),
 
     /** "(" inserts "()" and puts the cursor inside; a closing bracket before a matching one just steps over it. */
     private fun tryAutoPair(ic: InputConnection, ch: Char): Boolean {
+        if (ch == '"' || ch == '\'') {
+            val before = ic.getTextBeforeCursor(1, 0)?.toString()
+            val after = ic.getTextAfterCursor(1, 0)?.toString()
+            if (ch == '\'') {
+                val prev = before?.lastOrNull()
+                if (prev != null && prev.isLetterOrDigit()) {
+                    icCommit(ic, "’")
+                    return true
+                }
+            }
+            val open = if (ch == '"') '“' else '‘'
+            val close = if (ch == '"') '”' else '’'
+            if (after == close.toString()) {
+                val pos = expSelStart
+                if (pos >= 0) {
+                    ic.setSelection(pos + 1, pos + 1)
+                    expect(pos + 1)
+                } else {
+                    sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
+                    expectUnknown()
+                }
+                lastTypedChar = ch
+                schedulePredictions()
+                return true
+            }
+            val word = composing
+            if (word.isNotEmpty()) {
+                learn(lastCommittedWord, word)
+                lastCommittedWord = word
+            }
+            icCommit(ic, "$word$open$close")
+            val pos = expSelStart
+            if (pos > 0) {
+                ic.setSelection(pos - 1, pos - 1)
+                expect(pos - 1)
+            } else {
+                sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
+                expectUnknown()
+            }
+            undo = null
+            autoSpace = false
+            schedulePredictions()
+            return true
+        }
+
         val close = PAIRS[ch]
         if (close != null) {
             val word = composing
@@ -1774,7 +1819,7 @@ class ComposeKeyboardService : InputMethodService(),
             schedulePredictions()
             return true
         }
-        if (ch in PAIRS.values && composing.isEmpty() && ic.getTextAfterCursor(1, 0)?.toString() == ch.toString()) {
+        if ((ch in PAIRS.values || ch in setOf('”', '’')) && composing.isEmpty() && ic.getTextAfterCursor(1, 0)?.toString() == ch.toString()) {
             val pos = expSelStart
             if (pos >= 0) {
                 ic.setSelection(pos + 1, pos + 1)
@@ -1876,16 +1921,16 @@ class ComposeKeyboardService : InputMethodService(),
         val myMap = WordPredictorEngine.myShortcuts
         if ((pluginMap.isEmpty() && myMap.isEmpty()) || flags.isPassword) return false
         var token: String? = composing.takeIf {
-            it.isNotEmpty() && (pluginMap.containsKey(it.lowercase()) || myMap.containsKey(it.lowercase()))
+            it.isNotEmpty() && (pluginMap.containsKey(it) || pluginMap.containsKey(it.lowercase()) || myMap.containsKey(it) || myMap.containsKey(it.lowercase()))
         }
         if (token == null && PluginRepository.hasSymbolShortcuts && tokenHasSymbol) {
             val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
-            token = Regex("\\S+$").find(before)?.value?.takeIf { pluginMap.containsKey(it.lowercase()) }
+            token = Regex("\\S+$").find(before)?.value?.takeIf { pluginMap.containsKey(it) || pluginMap.containsKey(it.lowercase()) }
         }
         val t = token ?: return false
-        val key = t.lowercase()
-        val text = pluginMap[key]?.let { PluginTemplates.expand(it, clipboard = firstTextClip()) }
-            ?: myMap[key] ?: return false
+        val text = pluginMap[t]?.let { PluginTemplates.expand(it, clipboard = firstTextClip()) }
+            ?: pluginMap[t.lowercase()]?.let { PluginTemplates.expand(it, clipboard = firstTextClip()) }
+            ?: myMap[t] ?: myMap[t.lowercase()] ?: return false
         ic.beginBatchEdit()
         if (composing.isNotEmpty()) {
             ic.finishComposingText()
@@ -1968,6 +2013,25 @@ class ComposeKeyboardService : InputMethodService(),
     }
 
     override fun deleteBackward() {
+        if (kb.emojiSearchActive && kb.panel == ActivePanel.KEYBOARD) {
+            if (kb.emojiQuery.isNotEmpty()) {
+                kb.emojiQuery = kb.emojiQuery.dropLast(1)
+            }
+            return
+        }
+        val inputConn = currentInputConnection
+        if (inputConn != null && settings.autoPair) {
+            val before = inputConn.getTextBeforeCursor(1, 0)?.toString()
+            val after = inputConn.getTextAfterCursor(1, 0)?.toString()
+            if (before != null && after != null && before.firstOrNull() in OPEN_PAIRS.keys && after.firstOrNull() == OPEN_PAIRS[before.firstOrNull()]) {
+                inputConn.beginBatchEdit()
+                inputConn.deleteSurroundingText(1, 1)
+                inputConn.endBatchEdit()
+                undo = null
+                schedulePredictions()
+                return
+            }
+        }
         deletedText = null
         clearAiUndo()
         panelInput?.let { t ->
@@ -2411,6 +2475,27 @@ class ComposeKeyboardService : InputMethodService(),
     }
 
     private fun commitKeySafe(key: KeyModel, text: String) {
+        if (kb.emojiSearchActive && kb.panel == ActivePanel.KEYBOARD) {
+            when (key.type) {
+                KeyType.CHARACTER -> {
+                    kb.emojiQuery += text
+                    return
+                }
+                KeyType.SPACE -> {
+                    kb.emojiQuery += " "
+                    return
+                }
+                KeyType.ENTER -> {
+                    kb.emojiSearchActive = false
+                    return
+                }
+                KeyType.BACKSPACE -> {
+                    deleteBackward()
+                    return
+                }
+                else -> {}
+            }
+        }
         // FUTO's onPressKey: any key other than Shift cancels the double-tap-to-caps-lock window,
         // so the window is always measured from the immediately previous Shift press
         if (key.type != KeyType.SHIFT) lastShiftTime = 0L

@@ -569,17 +569,36 @@ internal fun KeyboardScreen(
                     .padding(horizontal = settings.sidePaddingDp.dp, vertical = gap),
                 verticalArrangement = Arrangement.spacedBy(gap)
             ) {
-            if (settings.editBar && !settings.landscape) EditBar(state, actions, settings, palette)
-            // the pinned functions panel is one: if the toolbar was opened in the header, a second one is not needed
-            if (settings.pinnedTools && panel == ActivePanel.KEYBOARD && !state.toolbarOpen) {
-                Box(Modifier.fillMaxWidth().height((if (settings.landscape) settings.headerHeightDp - 8f else settings.headerHeightDp).dp), contentAlignment = Alignment.Center) {
-                    ToolbarPill(state, actions, settings, palette)
+            val headerH = (if (settings.landscape) settings.headerHeightDp - 8f else settings.headerHeightDp).dp
+            val topContainerHeight = headerH + headerH
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(topContainerHeight)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(gap)
+                ) {
+                    if (state.emojiSearchActive && panel == ActivePanel.KEYBOARD) {
+                        Box(Modifier.fillMaxWidth().height(headerH), contentAlignment = Alignment.Center) {
+                            EmojiResultsStrip(state, actions, palette, settings, font)
+                        }
+                    } else {
+                        Box(Modifier.fillMaxWidth().height(headerH), contentAlignment = Alignment.Center) {
+                            if (settings.editBar && !settings.landscape) {
+                                EditBar(state, actions, settings, palette)
+                            }
+                        }
+                    }
+
+                    if (settings.showHeader || panel != ActivePanel.KEYBOARD || state.toolbarOpen || state.emojiSearchActive) {
+                        Box(Modifier.fillMaxWidth().height(headerH), contentAlignment = Alignment.Center) {
+                            HeaderBar(state, actions, settings, palette, font, spec)
+                        }
+                    }
                 }
-            }
-            // the top bar can be removed altogether; in the panels it stays for the “back” button,
-            // and the toolbar is shown if it was opened manually
-            if (settings.showHeader || panel != ActivePanel.KEYBOARD || state.toolbarOpen) {
-                HeaderBar(state, actions, settings, palette, font, spec)
             }
             if (panel == ActivePanel.TRANSLATE) TranslatorBar(state, actions, settings, palette, font)
             if (panel == ActivePanel.EMOJI_SEARCH) EmojiSearchBar(state, actions, settings, palette, font)

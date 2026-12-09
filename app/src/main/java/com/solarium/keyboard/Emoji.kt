@@ -121,12 +121,42 @@ object EmojiCatalog {
     /** The emoji panel is open — load straight away, without a delay. */
     @Volatile private var urgent = false
 
+    private const val EMOJI_CACHE_VER_KEY = "emoji_catalog_cache_version_v2"
+
+    private fun normalizeBaseKey(emoji: String): String {
+        val sb = StringBuilder()
+        var i = 0
+        while (i < emoji.length) {
+            val cp = emoji.codePointAt(i)
+            val len = Character.charCount(cp)
+            if (cp !in 0x1F3FB..0x1F3FF && cp != 0xFE0F) {
+                sb.appendCodePoint(cp)
+            }
+            i += len
+        }
+        return sb.toString()
+    }
+
+    private fun isSupportedGlyphSequence(paint: AndroidPaint, emoji: String): Boolean {
+        val ok = runCatching { paint.hasGlyph(emoji) }.getOrDefault(true)
+        if (!ok) return false
+        if ('\u200D' in emoji && !paint.hasGlyph(emoji)) return false
+        return true
+    }
+
     /**
      * The catalogue (≈3800 emoji, checked for what the system can draw) is assembled in the background. When the
      * keyboard starts — with a delay, so as not to hinder the first key presses; if the emoji panel was opened earlier — at once.
      */
     fun warmUp(context: Context, now: Boolean = false) {
         if (now) urgent = true
+        val currentVer = BuildConfig.VERSION_CODE
+        val prefs = KeyboardPrefs.prefs(context)
+        if (prefs.getInt(EMOJI_CACHE_VER_KEY, -1) != currentVer) {
+            started = false
+            synchronized(cache) { cache.clear() }
+            prefs.edit().putInt(EMOJI_CACHE_VER_KEY, currentVer).apply()
+        }
         if (started) return
         started = true
         val app = context.applicationContext
@@ -147,6 +177,7 @@ object EmojiCatalog {
         val idx = HashMap<String, Int>(8192)
         val byEmoji = HashMap<String, EmojiItem>(4096)
         val flat = ArrayList<EmojiItem>(4096)
+        val seenBaseKeys = HashSet<String>()
         var group: String? = null
         var groupItems = ArrayList<EmojiItem>()
         var n = 0
@@ -163,20 +194,26 @@ object EmojiCatalog {
                     flush()
                     group = line.substring(1)
                     groupItems = ArrayList()
+                    seenBaseKeys.clear()
                     continue
                 }
                 val p = line.split('\t')
                 if (p.size < 5) continue
                 val emoji = p[0]
+                val baseKey = normalizeBaseKey(emoji)
+                val ok = isSupportedGlyphSequence(paint, emoji)
+                if (!ok) continue
+
                 val variants = if (p[1].isEmpty()) emptyList() else p[1].split(' ')
                 val hay = " " + (p[2] + " " + p[3] + " " + p[4]).lowercase().replace(" | ", " ") + " "
-                val ok = runCatching { paint.hasGlyph(emoji) }.getOrDefault(true)
-                // Optional field: number of original sprite slots for tones, or -1
-                // if the base was also added after the sprite sheets were built.
                 val spriteVariants = p.getOrNull(5)?.toIntOrNull() ?: variants.size
                 val item = EmojiItem(emoji, if (spriteVariants >= 0) n else -1, variants, p[2], p[3], hay, ok)
-                groupItems += item
-                flat += item
+
+                // Deduplicate base emoji entries in the primary grid
+                if (seenBaseKeys.add(baseKey)) {
+                    groupItems += item
+                    flat += item
+                }
                 byEmoji[emoji] = item
                 if (spriteVariants >= 0) {
                     idx[emoji] = n

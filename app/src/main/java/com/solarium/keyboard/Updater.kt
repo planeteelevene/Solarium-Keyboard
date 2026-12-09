@@ -27,7 +27,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import org.json.JSONArray
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -98,14 +97,14 @@ object Updater {
             available = info?.takeIf { local.isNotEmpty() && newer(it.version, local) }
             upToDate = available == null
         } catch (e: Exception) {
-            if (!quiet) error = tr("Couldn't check for updates: GitHub is unreachable")
+            if (!quiet) error = tr("Couldn't check for updates: GitHub is unreachable or rate limited")
         } finally {
             checking = false
         }
     }
 
     private fun fetchLatest(): UpdateInfo? {
-        val conn = (URL("https://api.github.com/repos/$REPO/releases?per_page=20").openConnection() as HttpURLConnection).apply {
+        val conn = (URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection).apply {
             connectTimeout = 8000
             readTimeout = 10000
             setRequestProperty("Accept", "application/vnd.github+json")
@@ -118,15 +117,9 @@ object Updater {
         } finally {
             conn.disconnect()
         }
-        val releases = JSONArray(body)
-        var newest: UpdateInfo? = null
-        for (index in 0 until releases.length()) {
-            val release = releases.optJSONObject(index) ?: continue
-            if (release.optBoolean("draft")) continue
-            val candidate = readRelease(release) ?: continue
-            if (newest == null || newer(candidate.version, newest.version)) newest = candidate
-        }
-        return newest
+        val release = JSONObject(body)
+        if (release.optBoolean("draft")) return null
+        return readRelease(release)
     }
 
     private fun readRelease(release: JSONObject): UpdateInfo? {

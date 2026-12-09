@@ -195,7 +195,7 @@ enum class SettingsPage(val title: String, val subtitle: String, val icon: Image
     LANGUAGES("Languages", "Layouts, Chinese and Japanese input, suggestion dictionaries", Icons.Rounded.Language, ExpressiveShapePreset.COOKIE_12),
     MY_WORDS("My dictionary", "Add your own words: accented forms, names, terms", Icons.Rounded.MenuBook, ExpressiveShapePreset.SUNNY_8),
     TYPING("Suggestions and corrections", "Auto-correction, dashes, capitalisation, AI correction, incognito", Icons.Rounded.Spellcheck, ExpressiveShapePreset.SUNNY_8),
-    GESTURES("Gestures and speed", "Swipe typing, swipes on the space bar and ⌫, long-press, paired brackets", Icons.Rounded.Gesture, ExpressiveShapePreset.CLOVER_4),
+    GESTURES("Gestures and speed", "Swipe typing, swipes on the space bar and ⌫, long-press, paired symbols", Icons.Rounded.Gesture, ExpressiveShapePreset.CLOVER_4),
     CLIPBOARD("Clipboard and GIFs", "History, how much to keep, screenshots in the clipboard, GIFs", Icons.Rounded.ContentPaste, ExpressiveShapePreset.FLOWER_6),
     FEEDBACK("Vibration and sound", "Strength, duration and character of the response", Icons.Rounded.Vibration, ExpressiveShapePreset.COOKIE_12),
     POWER("Power saving", "When it kicks in and what it switches off", Icons.Rounded.BatterySaver, ExpressiveShapePreset.CLOVER_4),
@@ -209,6 +209,21 @@ enum class SettingsPage(val title: String, val subtitle: String, val icon: Image
             THEME_EDITOR -> THEMES
             else -> HOME
         }
+}
+
+private enum class SettingsTab(val title: String, val icon: ImageVector, val pages: List<SettingsPage>) {
+    APPEARANCE("Appearance", Icons.Rounded.Palette, listOf(
+        SettingsPage.THEMES, SettingsPage.COLORS, SettingsPage.BACKGROUND,
+        SettingsPage.FONT, SettingsPage.BUTTON_SHAPES, SettingsPage.ANIMATIONS, SettingsPage.EMOJI_STYLE
+    )),
+    KEYBOARD("Keyboard", Icons.Rounded.Keyboard, listOf(
+        SettingsPage.SIZE, SettingsPage.KEYS, SettingsPage.LAYOUT, SettingsPage.GESTURES,
+        SettingsPage.LANGUAGES, SettingsPage.TYPING, SettingsPage.MY_WORDS, SettingsPage.TOOLBAR,
+        SettingsPage.CLIPBOARD, SettingsPage.FEEDBACK, SettingsPage.POWER
+    )),
+    APP("Settings", Icons.Rounded.Settings, listOf(
+        SettingsPage.BACKUP
+    ))
 }
 
 internal const val FEATURE_AVAILABLE = com.google.mlkit.genai.common.FeatureStatus.AVAILABLE
@@ -294,8 +309,26 @@ fun SettingsScreen(settings: KeyboardSettings) {
     }
 }
 
+private val globalScrollStates = java.util.concurrent.ConcurrentHashMap<Any, Int>()
+
+@Composable
+private fun rememberPersistedScrollState(key: Any): ScrollState {
+    val initial = globalScrollStates[key] ?: 0
+    val scrollState = remember(key) { ScrollState(initial) }
+    DisposableEffect(key) {
+        onDispose {
+            globalScrollStates[key] = scrollState.value
+        }
+    }
+    LaunchedEffect(scrollState.value) {
+        globalScrollStates[key] = scrollState.value
+    }
+    return scrollState
+}
+
 @Composable
 private fun SettingsNavigation(settings: KeyboardSettings) {
+    val context = LocalContext.current
     var history by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(arrayListOf<SettingsPage>()) }
     val page = history.lastOrNull() ?: SettingsPage.HOME
     var section by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SettingsTab.APPEARANCE) }
@@ -308,12 +341,24 @@ private fun SettingsNavigation(settings: KeyboardSettings) {
         section = it
         history = arrayListOf()
     }
+
+    var lastBackPressTimeMs by remember { mutableStateOf(0L) }
+    androidx.activity.compose.BackHandler(enabled = history.isEmpty()) {
+        val now = System.currentTimeMillis()
+        if (now - lastBackPressTimeMs < 2000L) {
+            (context as? android.app.Activity)?.finish()
+        } else {
+            lastBackPressTimeMs = now
+            Toast.makeText(context, tr("Press back again to leave the app"), Toast.LENGTH_SHORT).show()
+        }
+    }
+    androidx.activity.compose.BackHandler(enabled = history.isNotEmpty(), onBack = back)
+
     // M3 window size classes: from 840 dp (expanded) — a two-pane "list — details" layout,
     // sections on the left, the selected page on the right; at 600–839 dp one pane, but no wider than 720 dp (rows do not stretch)
     val widthDp = LocalConfiguration.current.screenWidthDp
     if (widthDp >= 840) {
         val detail = if (page == SettingsPage.HOME) section.pages.firstOrNull() ?: SettingsPage.THEMES else page
-        androidx.activity.compose.BackHandler(enabled = history.isNotEmpty(), onBack = back)
         Row(Modifier.fillMaxSize()) {
             Box(Modifier.width(if (widthDp >= 1200) 420.dp else 360.dp).fillMaxHeight()) {
                 SettingsPageScaffold(SettingsPage.HOME, settings, onNavigate = navigate, selected = detail,
@@ -322,7 +367,10 @@ private fun SettingsNavigation(settings: KeyboardSettings) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 AnimatedContent(
                     targetState = detail,
-                    transitionSpec = { (fadeIn(tween(220)) + scaleIn(spring(dampingRatio = 0.85f, stiffness = 380f), 0.96f)) togetherWith fadeOut(tween(120)) },
+                    transitionSpec = {
+                        ((fadeIn(tween(180, easing = LinearOutSlowInEasing)) + scaleIn(tween(220, easing = FastOutSlowInEasing), 0.97f)) togetherWith
+                            fadeOut(tween(140, easing = FastOutLinearInEasing))).using(SizeTransform(clip = false))
+                    },
                     label = "detailPane"
                 ) { p ->
                     SettingsPageScaffold(p, settings, onNavigate = {
@@ -334,18 +382,18 @@ private fun SettingsNavigation(settings: KeyboardSettings) {
         }
         return
     }
-    androidx.activity.compose.BackHandler(enabled = history.isNotEmpty(), onBack = back)
     AnimatedContent(
         targetState = page,
         transitionSpec = {
-            val forward = initialState == SettingsPage.HOME || initialState in history.dropLast(1)
-            val enterSpring = spring<IntOffset>(dampingRatio = 0.85f, stiffness = 380f)
+            val forward = initialState == SettingsPage.HOME || history.indexOf(targetState) >= history.indexOf(initialState)
+            val enterEasing = FastOutSlowInEasing
+            val exitEasing = FastOutLinearInEasing
             if (forward) {
-                (slideInHorizontally(enterSpring) { it / 3 } + fadeIn(tween(220))) togetherWith
-                    (slideOutHorizontally(enterSpring) { -it / 6 } + fadeOut(tween(160)))
+                ((slideInHorizontally(tween(240, easing = enterEasing)) { (it * 0.22f).toInt() } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(200, easing = exitEasing)) { (-it * 0.12f).toInt() } + fadeOut(tween(140)))).using(SizeTransform(clip = false))
             } else {
-                (slideInHorizontally(enterSpring) { -it / 6 } + fadeIn(tween(220))) togetherWith
-                    (slideOutHorizontally(enterSpring) { it / 3 } + fadeOut(tween(160)))
+                ((slideInHorizontally(tween(240, easing = enterEasing)) { (-it * 0.12f).toInt() } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(200, easing = exitEasing)) { (it * 0.22f).toInt() } + fadeOut(tween(140)))).using(SizeTransform(clip = false))
             }
         },
         label = "settingsPage"
@@ -366,81 +414,113 @@ private fun SettingsPageScaffold(
     onBack: () -> Unit = { onNavigate(page.parent) }
 ) {
     val home = page == SettingsPage.HOME
+    val scrollKey = remember(page, section, settings.classicSettingsUi) {
+        if (home) (if (settings.classicSettingsUi) "classic_$section" else "tab_$section") else page
+    }
+    val scrollState = rememberPersistedScrollState(scrollKey)
     val showBottomBar = home && !settings.classicSettingsUi
-    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val cs = MaterialTheme.colorScheme
+
+    val hasOwnSearch = page in setOf(
+        SettingsPage.TOOLBAR, SettingsPage.MY_WORDS, SettingsPage.CLIPBOARD,
+        SettingsPage.THEME_EDITOR, SettingsPage.LANGUAGES, SettingsPage.WHATS_NEW
+    )
+    var filterQuery by androidx.compose.runtime.saveable.rememberSaveable(page) { mutableStateOf("") }
+    var homeQuery by androidx.compose.runtime.saveable.rememberSaveable(page) { mutableStateOf("") }
+
+    LaunchedEffect(page) {
+        if (page == SettingsPage.MY_WORDS) {
+            scrollState.scrollTo(0)
+        }
+    }
+
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = cs.surfaceContainer,
         bottomBar = { if (showBottomBar) SettingsTabBar(section, settings, onSection) },
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        tr(page.title),
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+            Surface(
+                color = cs.surfaceContainer,
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                tr(page.title),
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        navigationIcon = {
+                            if (showBack) SettingsBackButton(onBack)
+                        },
+                        actions = {
+                            if (home) {
+                                Row(
+                                    Modifier.padding(end = 8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    FilledTonalIconButton(onClick = { onNavigate(SettingsPage.PLUGINS) }) {
+                                        Icon(Icons.Rounded.Extension, tr("Plugins & mods"))
+                                    }
+                                    FilledTonalIconButton(onClick = { onNavigate(SettingsPage.WHATS_NEW) }) {
+                                        Icon(Icons.Rounded.NewReleases, tr("What's new"))
+                                    }
+                                }
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = cs.surfaceContainer,
+                            scrolledContainerColor = cs.surfaceContainer
+                        )
                     )
-                },
-                navigationIcon = {
-                    if (showBack) SettingsBackButton(onBack)
-                },
-                actions = {
                     if (home) {
-                        Row(
-                            Modifier.padding(end = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            FilledTonalIconButton(onClick = { onNavigate(SettingsPage.PLUGINS) }) {
-                                Icon(Icons.Rounded.Extension, tr("Plugins & mods"))
-                            }
-                            FilledTonalIconButton(onClick = { onNavigate(SettingsPage.WHATS_NEW) }) {
-                                Icon(Icons.Rounded.NewReleases, tr("What's new"))
-                            }
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                            PillField(homeQuery, { homeQuery = it }, "Find a setting: vibration, font, swipe…", Icons.Rounded.Search, tonal = true)
+                        }
+                    } else if (!hasOwnSearch) {
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                            PillField(filterQuery, { filterQuery = it }, "Filter this page: colour, size, vibration…", Icons.Rounded.Search, tonal = true)
                         }
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent,
-                    scrolledContainerColor = Color.Transparent
-                ),
-                scrollBehavior = scrollBehavior
-            )
+                    Spacer(Modifier.height(4.dp))
+                }
+            }
         }
     ) { padding ->
         val topBarPad = padding.calculateTopPadding()
-        val topBlur = topBarPad
         val bottomBlur = if (showBottomBar) padding.calculateBottomPadding() else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        // pages with a search bar of their own keep it; What's New has none at all; the rest get a page filter here
-        val hasOwnSearch = page in setOf(
-            SettingsPage.HOME, SettingsPage.TOOLBAR, SettingsPage.MY_WORDS, SettingsPage.CLIPBOARD,
-            SettingsPage.THEME_EDITOR, SettingsPage.LANGUAGES, SettingsPage.WHATS_NEW
-        )
-        var filterQuery by androidx.compose.runtime.saveable.rememberSaveable(page) { mutableStateOf("") }
         Box(Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier.fillMaxSize()
-                    .settingsEdgeBlur(top = topBlur, bottom = bottomBlur, tint = cs.surfaceContainer)
-                    .verticalScroll(androidx.compose.runtime.key(if (home) (if (settings.classicSettingsUi) "classic" else section) else page) { rememberScrollState() })
+                    .settingsEdgeBlur(top = 0.dp, bottom = bottomBlur, tint = cs.surfaceContainer)
+                    .verticalScroll(scrollState)
                     .padding(top = topBarPad)
                     .then(if (showBottomBar) Modifier.padding(bottom = padding.calculateBottomPadding()) else Modifier.navigationBarsPadding())
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                CompositionLocalProvider(LocalSettingsFilter provides if (hasOwnSearch) "" else filterQuery) {
-                    Spacer(Modifier.height(4.dp))
-                    if (!hasOwnSearch) {
-                        PillField(filterQuery, { filterQuery = it }, "Filter this page: colour, size, vibration…", Icons.Rounded.Search, tonal = true)
-                    }
-                    when (page) {
-                        SettingsPage.HOME -> HomePage(settings, onNavigate, selected, section)
-                        SettingsPage.WHATS_NEW -> WhatsNewPage(onNavigate)
-                        SettingsPage.POWER -> PowerPage(settings)
-                        SettingsPage.THEMES -> ThemesPage(settings, onNavigate)
-                        SettingsPage.THEME_EDITOR -> ThemeEditorPage(settings, onNavigate)
+                CompositionLocalProvider(LocalSettingsFilter provides if (hasOwnSearch || home) "" else filterQuery) {
+                    if (home && homeQuery.isNotBlank()) {
+                        val found = SettingsSearch.find(homeQuery)
+                        SettingsSection(tr("Found: {0}", found.size)) {
+                            if (found.isEmpty()) GroupItem { Text(tr("Nothing found"), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            found.forEach { (title, p, path) ->
+                                val breadcrumb = if (title.equals(path, ignoreCase = true)) path else "$title ➜ $path"
+                                ActionItem(p.icon, title, breadcrumb, onClick = { onNavigate(p) })
+                            }
+                        }
+                    } else {
+                        when (page) {
+                            SettingsPage.HOME -> HomePage(settings, onNavigate, selected, section)
+                            SettingsPage.WHATS_NEW -> WhatsNewPage(onNavigate)
+                            SettingsPage.POWER -> PowerPage(settings)
+                            SettingsPage.THEMES -> ThemesPage(settings, onNavigate)
+                            SettingsPage.THEME_EDITOR -> ThemeEditorPage(settings, onNavigate)
                         SettingsPage.ANIMATIONS -> AnimationsPage(settings)
                         SettingsPage.COLORS -> ColorsPage(settings)
                         SettingsPage.BACKGROUND -> BackgroundPage(settings)
@@ -454,13 +534,7 @@ private fun SettingsPageScaffold(
                         SettingsPage.KEYS -> KeysPage(settings, onNavigate)
                         SettingsPage.LAYOUT -> LayoutEditorPage(settings)
                         SettingsPage.LONG_PRESS -> LongPressPage(settings)
-                        SettingsPage.TOOLBAR -> {
-                            ToolbarPage(settings)
-                            SettingsSection(null) {
-                                ActionItem(Icons.Rounded.EmojiEmotions, "Emoji and icons", null,
-                                    onClick = { onNavigate(SettingsPage.EMOJI_STYLE) })
-                            }
-                        }
+                        SettingsPage.TOOLBAR -> ToolbarPage(settings)
                         SettingsPage.LANGUAGES -> LanguagesPage(settings)
                         SettingsPage.MY_WORDS -> MyWordsPage(settings)
                         SettingsPage.TYPING -> TypingPage(settings, SettingsPage.TYPING)
@@ -472,10 +546,11 @@ private fun SettingsPageScaffold(
                         SettingsPage.ABOUT -> AboutPage(settings, onNavigate)
                     }
                 }
-                Spacer(Modifier.height(24.dp))
             }
+            Spacer(Modifier.height(24.dp))
         }
     }
+}
 }
 
 @Composable
@@ -513,19 +588,6 @@ private fun HomePage(settings: KeyboardSettings, onNavigate: (SettingsPage) -> U
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
-    PillField(query, { query = it }, "Find a setting: vibration, font, swipe…", Icons.Rounded.Search, tonal = true)
-    if (query.isNotBlank()) {
-        val found = SettingsSearch.find(query)
-        SettingsSection(tr("Found: {0}", found.size)) {
-            if (found.isEmpty()) GroupItem { Text(tr("Nothing found"), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            found.forEach { (title, p) ->
-                // the section itself matched — show its description under the title, not the same title twice
-                ActionItem(p.icon, title, if (title == tr(p.title)) tr(p.subtitle) else tr(p.title), onClick = { onNavigate(p) })
-            }
-        }
-        return
-    }
     var i = 0
     val layoutOwner = PluginRepository.settingsLayoutOwner
     val arranger = PluginRepository.active.firstOrNull { it.id == layoutOwner && it.settingsLayout != null }
@@ -553,9 +615,8 @@ private fun HomePage(settings: KeyboardSettings, onNavigate: (SettingsPage) -> U
                     onClick = { PluginRepository.setSettingsLayoutOwner(context, null) })
             }
         }
-        SettingsSection("Appearance") {
-            val appearancePages = layout?.arrange(SettingsTab.APPEARANCE.pages) ?: SettingsTab.APPEARANCE.pages
-            for (p in appearancePages) {
+        SettingsSection("Visual Look & Canvas") {
+            for (p in listOf(SettingsPage.THEMES, SettingsPage.COLORS, SettingsPage.BACKGROUND)) {
                 val idx = i++
                 val subtitle = if (p == SettingsPage.THEMES) {
                     PluginRepository.skinPlugin(settings)?.name ?: DesignStyle.fromId(settings.designStyle).title
@@ -564,9 +625,30 @@ private fun HomePage(settings: KeyboardSettings, onNavigate: (SettingsPage) -> U
                     subtitle = subtitle) { onNavigate(p) }
             }
         }
-        SettingsSection("Keyboard") {
-            val keyboardPages = layout?.arrange(SettingsTab.KEYBOARD.pages) ?: SettingsTab.KEYBOARD.pages
-            for (p in keyboardPages) {
+        SettingsSection("Keys, Type & Motion") {
+            for (p in listOf(SettingsPage.FONT, SettingsPage.BUTTON_SHAPES, SettingsPage.ANIMATIONS)) {
+                val idx = i++
+                CategoryTile(p, idx, selected = p == selected || p == selected?.parent, expressive = expressive) { onNavigate(p) }
+            }
+        }
+        SettingsSection("Emojis & Icons") {
+            for (p in listOf(SettingsPage.EMOJI_STYLE)) {
+                val idx = i++
+                CategoryTile(p, idx, selected = p == selected || p == selected?.parent, expressive = expressive) { onNavigate(p) }
+            }
+        }
+        SettingsSection("Layout, Keys & Toolbar") {
+            for (p in listOf(SettingsPage.SIZE, SettingsPage.KEYS, SettingsPage.LAYOUT, SettingsPage.GESTURES)) {
+                CategoryTile(p, i++, selected = p == selected || p == selected?.parent, expressive = expressive) { onNavigate(p) }
+            }
+        }
+        SettingsSection("Core Typing & Text") {
+            for (p in listOf(SettingsPage.LANGUAGES, SettingsPage.TYPING, SettingsPage.MY_WORDS, SettingsPage.TOOLBAR)) {
+                CategoryTile(p, i++, selected = p == selected || p == selected?.parent, expressive = expressive) { onNavigate(p) }
+            }
+        }
+        SettingsSection("Clips, Feedback & Power") {
+            for (p in listOf(SettingsPage.CLIPBOARD, SettingsPage.FEEDBACK, SettingsPage.POWER)) {
                 CategoryTile(p, i++, selected = p == selected || p == selected?.parent, expressive = expressive) { onNavigate(p) }
             }
             if (imeSelected && !micGranted) {
@@ -590,8 +672,54 @@ private fun HomePage(settings: KeyboardSettings, onNavigate: (SettingsPage) -> U
         AboutContent(settings = settings, onNavigate = onNavigate, selected = selected, expressive = expressive)
         return
     }
-    if (section == SettingsTab.APPEARANCE && settings.showKeyboardPreview) {
-        PreviewSection(settings)
+    if (section == SettingsTab.APPEARANCE) {
+        if (settings.showKeyboardPreview) PreviewSection(settings)
+
+        SettingsSection("Visual Look & Canvas") {
+            for (p in listOf(SettingsPage.THEMES, SettingsPage.COLORS, SettingsPage.BACKGROUND)) {
+                val idx = i++
+                val subtitle = if (p == SettingsPage.THEMES) {
+                    PluginRepository.skinPlugin(settings)?.name ?: DesignStyle.fromId(settings.designStyle).title
+                } else p.subtitle
+                CategoryTile(p, idx, selected = p == selected || p == selected?.parent, expressive = expressive,
+                    subtitle = subtitle) { onNavigate(p) }
+            }
+        }
+        SettingsSection("Keys, Type & Motion") {
+            for (p in listOf(SettingsPage.FONT, SettingsPage.BUTTON_SHAPES, SettingsPage.ANIMATIONS)) {
+                val idx = i++
+                CategoryTile(p, idx, selected = p == selected || p == selected?.parent, expressive = expressive) { onNavigate(p) }
+            }
+        }
+        SettingsSection("Emojis & Icons") {
+            for (p in listOf(SettingsPage.EMOJI_STYLE)) {
+                val idx = i++
+                CategoryTile(p, idx, selected = p == selected || p == selected?.parent, expressive = expressive) { onNavigate(p) }
+            }
+        }
+        return
+    }
+    if (section == SettingsTab.KEYBOARD) {
+        SettingsSection("Layout, Keys & Toolbar") {
+            for (p in listOf(SettingsPage.SIZE, SettingsPage.KEYS, SettingsPage.LAYOUT, SettingsPage.GESTURES)) {
+                CategoryTile(p, i++, selected = p == selected || p == selected?.parent, expressive = expressive) { onNavigate(p) }
+            }
+        }
+        SettingsSection("Core Typing & Text") {
+            for (p in listOf(SettingsPage.LANGUAGES, SettingsPage.TYPING, SettingsPage.MY_WORDS, SettingsPage.TOOLBAR)) {
+                CategoryTile(p, i++, selected = p == selected || p == selected?.parent, expressive = expressive) { onNavigate(p) }
+            }
+        }
+        SettingsSection("Clips, Feedback & Power") {
+            for (p in listOf(SettingsPage.CLIPBOARD, SettingsPage.FEEDBACK, SettingsPage.POWER)) {
+                CategoryTile(p, i++, selected = p == selected || p == selected?.parent, expressive = expressive) { onNavigate(p) }
+            }
+            if (imeSelected && !micGranted) {
+                ActionItem(Icons.Rounded.Mic, "Microphone for voice input", null,
+                    onClick = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) })
+            }
+        }
+        return
     }
     val pages = layout?.arrange(section.pages) ?: section.pages
     if (pages.isNotEmpty()) {
@@ -635,20 +763,7 @@ internal fun PreviewSection(settings: KeyboardSettings) {
     }
 }
 
-private enum class SettingsTab(val title: String, val icon: ImageVector, val pages: List<SettingsPage>) {
-    APPEARANCE("Appearance", Icons.Rounded.Palette, listOf(
-        SettingsPage.THEMES, SettingsPage.COLORS, SettingsPage.BACKGROUND,
-        SettingsPage.FONT, SettingsPage.BUTTON_SHAPES, SettingsPage.ANIMATIONS, SettingsPage.EMOJI_STYLE
-    )),
-    KEYBOARD("Keyboard", Icons.Rounded.Keyboard, listOf(
-        SettingsPage.KEYS, SettingsPage.SIZE, SettingsPage.LAYOUT, SettingsPage.LONG_PRESS, SettingsPage.TOOLBAR,
-        SettingsPage.LANGUAGES, SettingsPage.GESTURES, SettingsPage.TYPING,
-        SettingsPage.CLIPBOARD, SettingsPage.FEEDBACK, SettingsPage.MY_WORDS, SettingsPage.POWER
-    )),
-    APP("Settings", Icons.Rounded.Settings, listOf(
-        SettingsPage.BACKUP
-    ))
-}
+
 
 @Composable
 private fun SettingsBackButton(onBack: () -> Unit) {
@@ -891,10 +1006,13 @@ private fun AppLanguageDialog(current: String, onDismiss: () -> Unit) {
                 // any language of the user's own: a file with the layout or the same JSON pasted as text
                 LanguageImportActions { added ->
                     val lang = added.first()
+                    val code = lang.id.substringBefore('-').substringBefore('_').lowercase()
                     KeyboardPrefs.edit(context) {
-                        putString("app_language", lang.id)
+                        putString("app_language", code)
                         putString("languages", lang.id)
                     }
+                    I18n.apply(code)
+                    androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(androidx.core.os.LocaleListCompat.forLanguageTags(lang.locale))
                     onDismiss()
                 }
                 LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -906,6 +1024,8 @@ private fun AppLanguageDialog(current: String, onDismiss: () -> Unit) {
                                 selected = current == "en"
                             ) {
                                 KeyboardPrefs.edit(context) { putString("app_language", "en") }
+                                I18n.apply("en")
+                                androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(androidx.core.os.LocaleListCompat.forLanguageTags("en"))
                                 onDismiss()
                             }
                         }
@@ -916,11 +1036,13 @@ private fun AppLanguageDialog(current: String, onDismiss: () -> Unit) {
                             subtitle = lang.title,
                             selected = current == lang.id
                         ) {
-                            // язык везде: строки приложения, раскладка клавиатуры и переключатель языков
+                            val code = lang.id.substringBefore('-').substringBefore('_').lowercase()
                             KeyboardPrefs.edit(context) {
-                                putString("app_language", lang.id)
+                                putString("app_language", code)
                                 putString("languages", lang.id)
                             }
+                            I18n.apply(code)
+                            androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(androidx.core.os.LocaleListCompat.forLanguageTags(lang.locale))
                             onDismiss()
                         }
                     }

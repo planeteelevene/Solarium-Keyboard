@@ -158,34 +158,89 @@ internal fun PillButton(text: String, bg: Color, fg: Color, font: FontFamily, on
 }
 
 @Composable
-internal fun RepeatingBackspace(palette: KeyPalette, settings: KeyboardSettings? = null, onDelete: () -> Unit) {
+private fun SquishButton(
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 600f),
+        label = "squishAnim"
+    )
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+@Composable
+internal fun RepeatingBackspace(
+    palette: KeyPalette,
+    settings: KeyboardSettings? = null,
+    width: Dp = 64.dp,
+    height: Dp = 44.dp,
+    shape: Shape = CircleShape,
+    bg: Color = palette.accent,
+    fg: Color = palette.onAccent,
+    onDelete: () -> Unit
+) {
     val cb by rememberUpdatedState(onDelete)
     // the emoji panel passes its settings: every press gives the configured key feedback
     val hapticContext = LocalContext.current
     val hapticView = LocalView.current
     val hapticSettings by rememberUpdatedState(settings)
+    var isPressed by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.88f else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 600f),
+        label = "deleteSquish"
+    )
     Box(
         modifier = Modifier
-            .size(width = 64.dp, height = 44.dp)
-            .clip(CircleShape)
-            .background(palette.accent)
+            .requiredSize(width = width, height = height)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(bg)
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    isPressed = true
                     hapticSettings?.let { HapticsEngine.keyPress(hapticContext, hapticView, it, false) }
                     cb()
                     var interval = 420L
-                    while (true) {
-                        val ended = withTimeoutOrNull(interval) { awaitPressEnd(down.id) }
-                        if (ended != null) break
-                        cb()
-                        interval = 55L
+                    try {
+                        while (true) {
+                            val ended = withTimeoutOrNull(interval) { awaitPressEnd(down.id) }
+                            if (ended != null) break
+                            hapticSettings?.let { HapticsEngine.keyPress(hapticContext, hapticView, it, false) }
+                            cb()
+                            interval = 55L
+                        }
+                    } finally {
+                        isPressed = false
                     }
                 }
             },
         contentAlignment = Alignment.Center
     ) {
-        GlyphIcon(Glyph.BACKSPACE, palette.onAccent, 20.dp)
+        GlyphIcon(Glyph.BACKSPACE_TAG, fg, 20.dp)
     }
 }
 
@@ -489,14 +544,7 @@ internal fun EmojiPanel(
                 }
             }
         }
-        if (state.emojiSearchActive) {
-            // the search opens right here, inside the emoji panel: no page switch, the panel keeps its size
-            EmojiSearchPanel(
-                state, actions, settings, palette, font, popup, layer, glide, emojiFont, glyphSize, style,
-                haptics = { hapticTick() }, onVariants = { variantsOf = it }
-            )
-            return@Column
-        }
+
         // свайп влево-вправо по эмодзи — соседняя категория; вертикальную прокрутку сетки он не трогает
         Box(Modifier.weight(1f).fillMaxWidth().pointerInput(starts) {
             var dx = 0f
@@ -557,10 +605,9 @@ internal fun EmojiPanel(
                         Modifier.size(width = 40.dp, height = 36.dp).clip(CircleShape)
                             .clickable {
                                 hapticTick()
-                                // the search opens in place: the panel stays, nothing but this bar changes
                                 state.emojiSearchActive = true
-                                state.emojiSearchKeyboard = true
                                 state.emojiQuery = ""
+                                actions.togglePanel(ActivePanel.KEYBOARD)
                             },
                         contentAlignment = Alignment.Center
                     ) { Icon(Icons.Rounded.Search, tr("Search emoji"), tint = palette.onLetter, modifier = Modifier.size(22.dp)) }
@@ -608,118 +655,6 @@ private fun EmojiCell(
     }
 }
 
-/**
- * The emoji search inside the panel: the bar with the query sits at the top, below it — either the
- * compact typing keyboard (three letter rows, the exact height of the ordinary ones) or the results
- * grid. The panel keeps the size of the keyboard body, so the keyboard window never changes height.
- */
-@Composable
-private fun ColumnScope.EmojiSearchPanel(
-    state: KeyboardState,
-    actions: KeyboardActions,
-    settings: KeyboardSettings,
-    palette: KeyPalette,
-    font: FontFamily,
-    popup: PopupController,
-    layer: CoordsHolder,
-    glide: GlideController,
-    emojiFont: FontFamily?,
-    glyphSize: Dp,
-    style: String,
-    haptics: () -> Unit,
-    onVariants: (EmojiItem) -> Unit
-) {
-    val query = state.emojiQuery
-    val cats = EmojiCatalog.categories
-    val recents = state.emojiRecents
-    // the same debounced search as in the bar above the keyboard: 40 ms while typing, on the background thread
-    val results by produceState(
-        initialValue = if (query.isBlank()) recents.mapNotNull { EmojiCatalog.item(it) }.distinct() else emptyList(),
-        query, cats
-    ) {
-        if (query.isBlank()) value = recents.mapNotNull { EmojiCatalog.item(it) }.distinct()
-        else {
-            delay(40L)
-            value = withContext(Dispatchers.Default) { EmojiCatalog.search(query) }
-        }
-    }
-    EmojiSearchBarInPanel(state, actions, palette, settings, font, hapticTick = haptics)
-    if (state.emojiSearchKeyboard) {
-        EmojiSearchTyping(
-            state, actions, settings, palette, font, popup, layer, glide, results, emojiFont, glyphSize, style,
-            modifier = Modifier.weight(1f).fillMaxWidth()
-        )
-    } else {
-        EmojiSearchResults(
-            actions, settings, palette, font, results, emojiFont, glyphSize, style,
-            modifier = Modifier.weight(1f).fillMaxWidth(), onVariants = onVariants
-        )
-    }
-}
-
-/** The search bar of the in-panel search: the query with a caret plus space, ⌫, the results key and close. */
-@Composable
-private fun EmojiSearchBarInPanel(
-    state: KeyboardState,
-    actions: KeyboardActions,
-    palette: KeyPalette,
-    settings: KeyboardSettings,
-    font: FontFamily,
-    hapticTick: () -> Unit
-) {
-    val query = state.emojiQuery
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp))
-            .background(palette.accentSoft).padding(horizontal = 6.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Icon(Icons.Rounded.Search, tr("Search emoji"), tint = palette.onAccentSoft, modifier = Modifier.padding(start = 2.dp).size(20.dp))
-        // the query itself: a tap brings the typing keyboard back
-        Row(
-            Modifier.weight(1f).clip(RoundedCornerShape(12.dp))
-                .clickable {
-                    hapticTick()
-                    state.emojiSearchKeyboard = true
-                }
-                .padding(horizontal = 4.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                query.ifEmpty { tr("Find emoji: cat, heart, smile…") },
-                Modifier.weight(1f),
-                color = if (query.isEmpty()) palette.onAccentSoft.copy(alpha = 0.55f) else palette.onAccentSoft,
-                fontFamily = font, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-            )
-            EmojiCaret(palette.onAccentSoft)
-        }
-        // a space for multi-word queries («smiling face»)
-        Box(
-            Modifier.size(width = 40.dp, height = 36.dp).clip(RoundedCornerShape(12.dp)).background(palette.func)
-                .clickable { actions.commitKey(KeyModel(" ", KeyType.SPACE), " ") },
-            contentAlignment = Alignment.Center
-        ) { Text("␣", color = palette.onFunc, fontFamily = font, fontSize = 16.sp) }
-        RepeatingBackspace(palette, settings) { actions.deleteBackward() }
-        Box(
-            Modifier.size(36.dp).clip(CircleShape).clickable {
-                hapticTick()
-                state.emojiSearchActive = false
-                state.emojiQuery = ""
-            },
-            contentAlignment = Alignment.Center
-        ) { Icon(Icons.Rounded.Close, tr("Close"), tint = palette.onAccentSoft, modifier = Modifier.size(20.dp)) }
-        // Enter: hide the keyboard, show the results
-        Box(
-            Modifier.size(width = 40.dp, height = 36.dp).clip(RoundedCornerShape(12.dp)).background(palette.accent)
-                .clickable {
-                    hapticTick()
-                    state.emojiSearchKeyboard = false
-                },
-            contentAlignment = Alignment.Center
-        ) { Icon(Icons.Rounded.Check, tr("Search"), tint = palette.onAccent, modifier = Modifier.size(20.dp)) }
-    }
-}
-
 /** The blinking caret: the search bar is focused right away, typing goes into the query. */
 @Composable
 private fun EmojiCaret(color: Color) {
@@ -733,64 +668,136 @@ private fun EmojiCaret(color: Color) {
 }
 
 /**
- * The typing state: the results are a strip above the keyboard (when there is room for a whole cell),
- * below — three letter rows at the exact height of the ordinary keyboard. The search bar itself has
- * the space, ⌫ and the results key, so no fourth row is needed and nothing ever stretches.
+ * In-place top swap for Emoji Search in HeaderBar (Toolbar slot):
+ * Full-width Samsung-style rounded pill search bar with magnifying glass icon, query text field with blinking caret directly beside text,
+ * and single locked ✕ clear/close button on the right.
  */
 @Composable
-private fun EmojiSearchTyping(
+internal fun EmojiSearchBarInHeader(
     state: KeyboardState,
     actions: KeyboardActions,
-    settings: KeyboardSettings,
     palette: KeyPalette,
-    font: FontFamily,
-    popup: PopupController,
-    layer: CoordsHolder,
-    glide: GlideController,
-    results: List<EmojiItem>,
-    emojiFont: FontFamily?,
-    glyphSize: Dp,
-    style: String,
-    modifier: Modifier = Modifier
+    font: FontFamily = FontFamily.Default,
+    settings: KeyboardSettings
 ) {
-    val lang = remember(state.language, settings.langLayouts, Languages.extra) {
-        Languages.applyUserLayouts(settings.langLayouts)
-        Languages.withUser(state.language)
-    }
-    // the letter rows only: the bottom row (?123 · space · enter) is replaced by the keys in the search bar
-    val rows = remember(lang, settings.userLayouts) {
-        val full = KeyboardLayouts.rows(lang, 0, withNumbers = false, globe = false, emoji = false, punct = false)
-        if (full.last().keys.any { it.type == KeyType.SPACE || it.type == KeyType.ENTER || it.type == KeyType.MODE_SYMBOLS }) full.dropLast(1) else full
-    }
-    val rowsHeight = (rows.size * settings.keyHeightDp + (rows.size - 1) * settings.rowSpacingDp).dp
-    val cellSize = (settings.emojiSizeDp + 14f).dp
-    val gap = settings.rowSpacingDp.dp
-    BoxWithConstraints(modifier) {
-        val zone = maxHeight
-        // the strip is only shown when a whole cell fits between the bar and the keyboard
-        val withStrip = results.isNotEmpty() && zone >= rowsHeight + cellSize + gap
-        Column(
-            Modifier.fillMaxSize().padding(horizontal = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(gap)
+    val context = LocalContext.current
+    val view = LocalView.current
+    val query = state.emojiQuery
+    Row(
+        Modifier.fillMaxWidth().height(42.dp)
+            .clip(RoundedCornerShape(21.dp))
+            .background(palette.accentSoft)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(Icons.Rounded.Search, tr("Search emoji"), tint = palette.onAccentSoft, modifier = Modifier.size(20.dp))
+        Row(
+            Modifier.weight(1f).fillMaxHeight(),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            if (withStrip) {
-                LazyRow(Modifier.fillMaxWidth().height(cellSize), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    items(results.size) { i ->
-                        val item = results[i]
-                        Box(
-                            Modifier.size(cellSize).clip(RoundedCornerShape(14.dp)).clickable { actions.commitEmoji(item.emoji) },
-                            contentAlignment = Alignment.Center
-                        ) { EmojiGlyph(item.emoji, glyphSize, style, emojiFont) }
+            if (query.isEmpty()) {
+                EmojiCaret(palette.onAccentSoft)
+                Text(
+                    tr("Search emoji…"),
+                    Modifier.padding(start = 4.dp).weight(1f),
+                    color = palette.onAccentSoft.copy(alpha = 0.55f),
+                    fontFamily = font, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            } else {
+                Text(
+                    query,
+                    color = palette.onAccentSoft,
+                    fontFamily = font, fontSize = 14.sp, maxLines = 1
+                )
+                EmojiCaret(palette.onAccentSoft)
+                Spacer(Modifier.weight(1f))
+            }
+        }
+        // Single locked ✕ clear or close button on the right
+        SquishButton(
+            modifier = Modifier.requiredSize(32.dp).clip(CircleShape),
+            onClick = {
+                HapticsEngine.tick(context, view, settings)
+                if (query.isNotEmpty()) {
+                    state.emojiQuery = ""
+                } else {
+                    state.emojiSearchActive = false
+                }
+            }
+        ) {
+            Icon(
+                Icons.Rounded.Close,
+                contentDescription = tr("Clear or close"),
+                tint = palette.onAccentSoft,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+/**
+ * In-place top swap for Suggestion Strip slot when Emoji Search is active:
+ * Dedicated horizontal scrolling strip of matching emojis directly underneath the search bar.
+ */
+@Composable
+internal fun EmojiResultsStrip(
+    state: KeyboardState,
+    actions: KeyboardActions,
+    palette: KeyPalette,
+    settings: KeyboardSettings,
+    font: FontFamily
+) {
+    val context = LocalContext.current
+    val query = state.emojiQuery
+    val cats = EmojiCatalog.categories
+    val recents = state.emojiRecents
+    val results by produceState(
+        initialValue = if (query.isBlank()) recents.mapNotNull { EmojiCatalog.item(it) }.distinct() else emptyList(),
+        query, cats
+    ) {
+        if (query.isBlank()) value = recents.mapNotNull { EmojiCatalog.item(it) }.distinct()
+        else {
+            delay(40L)
+            value = withContext(Dispatchers.Default) { EmojiCatalog.search(query) }
+        }
+    }
+    val style = settings.emojiStyle
+    val glyphSize = settings.emojiSizeDp.dp
+    val cellSize = 38.dp
+    val emojiFont = remember(settings.emojiFontVersion, style) {
+        if (style == EmojiStyles.SAMSUNG) FontRepository.samsungEmoji(context)
+        else FontRepository.emoji(context, settings.emojiFontVersion)
+    }
+
+    Box(
+        Modifier.fillMaxWidth().height(42.dp)
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        if (results.isNotEmpty()) {
+            LazyRow(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                items(results.size, key = { "header_emoji:${results[it].emoji}" }) { i ->
+                    val item = results[i]
+                    Box(
+                        Modifier.size(cellSize).clip(RoundedCornerShape(12.dp)).clickable {
+                            HapticsEngine.tick(context, null, settings)
+                            actions.commitEmoji(item.emoji)
+                        },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        EmojiGlyph(item.emoji, glyphSize, style, emojiFont)
                     }
                 }
             }
-            Box(Modifier.fillMaxWidth().height(if (withStrip) rowsHeight else (zone - gap).coerceAtMost(rowsHeight))) {
-                KeyGrid(
-                    page = 0, state = state, lang = lang, actions = actions, settings = settings,
-                    palette = palette, font = font, popup = popup, layer = layer, glide = glide,
-                    active = true, keyMotion = null, animationScope = null, rowsOverride = rows
-                )
-            }
+        } else if (query.isNotBlank()) {
+            Text(
+                tr("Nothing found"),
+                color = palette.onAccentSoft.copy(alpha = 0.6f),
+                fontFamily = font,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(start = 8.dp)
+            )
         }
     }
 }

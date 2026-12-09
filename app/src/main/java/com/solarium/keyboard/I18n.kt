@@ -5,10 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 // ============================================================================
-// UI LANGUAGE: British English (default) or Spanish.
-// All strings in the code are written in English (United Kingdom); tr()
-// returns the Spanish translation when Spanish is selected, otherwise the
-// English text itself. Spanish tables live in I18nEs.kt and I18nExtra.kt.
+// UI LANGUAGE: British English (default), Spanish, Russian, German, French, etc.
 // ============================================================================
 
 object I18n {
@@ -17,17 +14,21 @@ object I18n {
 
     private fun systemLang(): String = "en"
 
-    /** The app interface uses British English unless Spanish is chosen. */
     fun apply(setting: String) {
-        lang = if (setting == "es") "es" else "en"
+        lang = setting.ifBlank { "en" }
     }
 
-    /** Demo rows and previews always use Latin script. */
-    val isEnglish: Boolean get() = true
+    val isEnglish: Boolean get() = lang == "en" || lang.startsWith("en")
 }
 
 /** Substitutions {0}, {1}…: tr("Dictionary “{0}”: {1} words", name, n). */
-fun tr(s: String): String = if (I18n.lang == "es") ES_EXTRA[s] ?: ES_STRINGS[s] ?: s else s
+fun tr(s: String): String = when {
+    I18n.lang.startsWith("es") -> ES_EXTRA[s] ?: ES_STRINGS[s] ?: s
+    I18n.lang.startsWith("ru") -> RU_STRINGS[s] ?: ES_STRINGS[s] ?: s
+    I18n.lang.startsWith("de") -> DE_STRINGS[s] ?: ES_STRINGS[s] ?: s
+    I18n.lang.startsWith("fr") -> FR_STRINGS[s] ?: ES_STRINGS[s] ?: s
+    else -> s
+}
 
 fun tr(s: String, vararg args: Any?): String {
     var out = tr(s)

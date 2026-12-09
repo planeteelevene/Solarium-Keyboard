@@ -160,14 +160,14 @@ class KeyboardState {
             if ((value == ActivePanel.EMOJI || value == ActivePanel.EMOJI_SEARCH) &&
                 activePanel != ActivePanel.EMOJI && activePanel != ActivePanel.EMOJI_SEARCH
             ) emojiRecents = EmojiRecents.items.toList()
-            // the emoji search lives inside the panel: leaving the panel (or a fresh entry) closes it
-            if (value != ActivePanel.EMOJI) {
+            // emoji search overlay stays active when switching between EMOJI panel and KEYBOARD
+            if (value != ActivePanel.EMOJI && value != ActivePanel.KEYBOARD) {
                 if (emojiSearchActive) {
                     emojiSearchActive = false
                     emojiQuery = ""
                 }
                 emojiSearchKeyboard = true
-            } else if (activePanel != ActivePanel.EMOJI && activePanel != ActivePanel.EMOJI_SEARCH) {
+            } else if (activePanel != ActivePanel.EMOJI && activePanel != ActivePanel.KEYBOARD && activePanel != ActivePanel.EMOJI_SEARCH) {
                 emojiQuery = ""
                 emojiSearchActive = false
                 emojiSearchKeyboard = true
