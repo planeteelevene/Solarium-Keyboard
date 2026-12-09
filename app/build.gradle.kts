@@ -14,18 +14,20 @@ android {
     base.archivesName.set("Solarium-Keyboard")
     compileSdk = 35
     ndkVersion = "28.2.13676358"
+    /*
     externalNativeBuild {
         ndkBuild {
             path = file("src/main/jni/Android.mk")
         }
     }
+    */
 
     defaultConfig {
         applicationId = "com.solarium.keyboard"
         minSdk = 26
         targetSdk = 35
-        versionCode = 43
-        versionName = "11.11.11"
+        versionCode = 111111
+        versionName = "11.11.11A"
         vectorDrawables {
             useSupportLibrary = true
         }
@@ -268,6 +270,11 @@ dependencies {
 
     // ставит baseline-профили Compose при установке: быстрее первый показ клавиатуры и прокрутка
     implementation("androidx.profileinstaller:profileinstaller:1.3.1")
+
+    implementation("androidx.emoji2:emoji2:1.5.0")
+    implementation("androidx.emoji2:emoji2-emojipicker:1.5.0") {
+        exclude(group = "com.google.guava")
+    }
 
     testImplementation("junit:junit:4.13.2")
 }

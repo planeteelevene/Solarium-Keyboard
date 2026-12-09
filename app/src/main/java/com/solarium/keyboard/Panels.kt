@@ -35,6 +35,7 @@ import android.text.InputType
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.Window
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -43,6 +44,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
@@ -367,6 +369,14 @@ internal fun TranslatorBar(state: KeyboardState, actions: KeyboardActions, setti
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(
+            Modifier.size(36.dp).clip(CircleShape).clickable {
+                actions.togglePanel(ActivePanel.KEYBOARD)
+            },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, tr("Back"), tint = palette.onLetter, modifier = Modifier.size(20.dp))
+        }
+        Box(
             Modifier.clip(CircleShape).background(palette.func).clickable { pick = true }
                 .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
@@ -453,9 +463,9 @@ internal fun TranslatorBar(state: KeyboardState, actions: KeyboardActions, setti
     }
 }
 
+/** Standard AndroidX EmojiPickerView panel with ABC return and backspace bar. */
 private data class EmojiSection(val id: String, val title: String, val icon: String, val emojis: List<String>)
 
-/** Vertical scrolling over all categories; the bottom tabs jump to the headings. */
 @Composable
 internal fun EmojiPanel(
     state: KeyboardState,
@@ -485,10 +495,10 @@ internal fun EmojiPanel(
             val emojis = category.items.filter {
                 it.system || (imageStyle && EmojiStyles.has(context, style, it.index)) || style == EmojiStyles.CUSTOM
             }.map { it.emoji }
-            if (emojis.isEmpty()) null else EmojiSection(category.id, category.title, category.icon, emojis)
+            if (emojis.isEmpty()) null else EmojiSection(category.id, category.title.uppercase(), category.icon, emojis)
         }
     }
-    val recentTitle = tr("Recent")
+    val recentTitle = tr("RECENTLY USED").uppercase()
     val sections = remember(categorized, recents, recentTitle) {
         listOf(EmojiSection("recent", recentTitle, "🕒", recents)) + categorized
     }
@@ -516,9 +526,14 @@ internal fun EmojiPanel(
         variantsOf = null
         starts.getOrNull(index)?.let { start -> scope.launch { grid.scrollToItem(start) } }
     }
-    // tactile feedback in the bottom category bar: a light tick on every tab and icon tap
     val hapticView = LocalView.current
-    fun hapticTick() = HapticsEngine.tick(context, hapticView, settings)
+    fun hapticTap() {
+        hapticView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        HapticsEngine.tick(context, hapticView, settings)
+    }
+
+
+
     Column(Modifier.fillMaxSize().panelSurface(palette)) {
         val itemWithVariants = variantsOf
         if (itemWithVariants != null) {
@@ -545,34 +560,59 @@ internal fun EmojiPanel(
             }
         }
 
-        // свайп влево-вправо по эмодзи — соседняя категория; вертикальную прокрутку сетки он не трогает
-        Box(Modifier.weight(1f).fillMaxWidth().pointerInput(starts) {
-            var dx = 0f
-            detectHorizontalDragGestures(
-                onDragStart = { dx = 0f },
-                onDragEnd = {
-                    val step = 56.dp.toPx()
-                    if (dx <= -step) openSection(tab + 1)
-                    else if (dx >= step) openSection(tab - 1)
+        // Category Tab Bar MUST BE AT THE TOP (Below Top Toolbar, NEVER at the Bottom)
+        Row(
+            modifier = Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(36.dp).clip(CircleShape)
+                    .background(Color.Transparent)
+                    .clickable {
+                        hapticTap()
+                        state.emojiSearchActive = true
+                        state.emojiQuery = ""
+                        actions.togglePanel(ActivePanel.KEYBOARD)
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.Search, tr("Search emoji"), tint = palette.onLetter, modifier = Modifier.size(20.dp))
+            }
+            LazyRow(
+                modifier = Modifier.weight(1f),
+                state = tabsRow,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                itemsIndexed(sections, key = { _, section -> section.id }) { i, section ->
+                    EmojiTab(tab == i, palette, section.id, section.title) {
+                        hapticTap()
+                        openSection(i)
+                    }
                 }
-            ) { change, d -> change.consume(); dx += d }
-        }) {
+            }
+        }
+
+        Box(Modifier.weight(1f).fillMaxWidth()) {
             LazyVerticalGrid(
                 columns = GridCells.Adaptive((settings.emojiSizeDp + 12f).dp),
                 state = grid,
                 modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
-                contentPadding = PaddingValues(top = 4.dp, bottom = 6.dp)
+                contentPadding = PaddingValues(top = 4.dp, bottom = 64.dp)
             ) {
                 sections.forEach { section ->
                     item(key = section.id, span = { GridItemSpan(maxLineSpan) }, contentType = "heading") {
-                        Text(section.title, Modifier.padding(start = 8.dp, top = 8.dp, bottom = 4.dp),
-                            color = palette.onLetter, fontFamily = font, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(
+                            section.title,
+                            Modifier.padding(start = 8.dp, top = 12.dp, bottom = 6.dp),
+                            color = Color(0xFFE8D1A3),
+                            fontFamily = font, fontWeight = FontWeight.Bold, fontSize = 12.sp
+                        )
                     }
                     if (section.emojis.isEmpty()) {
                         item(key = "${section.id}:empty", span = { GridItemSpan(maxLineSpan) }) {
-                            Text(tr("Nothing here yet"),
-                                Modifier.padding(horizontal = 8.dp, vertical = 6.dp), color = palette.muted,
-                                fontFamily = font, fontSize = 12.sp)
+                            Text(tr("Nothing here yet"), Modifier.padding(horizontal = 8.dp, vertical = 6.dp), color = palette.muted, fontFamily = font, fontSize = 12.sp)
                         }
                     }
                     gridItems(section.emojis, key = { "${section.id}:$it" }, contentType = { "emoji" }) { e ->
@@ -581,45 +621,33 @@ internal fun EmojiPanel(
                             onCommit = { actions.commitEmoji(it) }, onVariants = { variantsOf = it })
                     }
                 }
-                if (cats.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                    Box(Modifier.fillMaxWidth().padding(8.dp), contentAlignment = Alignment.Center) {
-                        LoadingIndicator(Modifier.size(32.dp), color = palette.accent)
-                    }
-                }
             }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().height(48.dp).padding(start = 8.dp, end = 8.dp, bottom = 4.dp, top = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            PillButton("ABC", palette.func, palette.onFunc, font) { actions.togglePanel(ActivePanel.KEYBOARD) }
-            LazyRow(
-                modifier = Modifier.weight(1f),
-                state = tabsRow,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                verticalAlignment = Alignment.CenterVertically
+
+            Box(
+                Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
+                contentAlignment = Alignment.BottomStart
             ) {
-                item {
-                    Box(
-                        Modifier.size(width = 40.dp, height = 36.dp).clip(CircleShape)
-                            .clickable {
-                                hapticTick()
-                                state.emojiSearchActive = true
-                                state.emojiQuery = ""
-                                actions.togglePanel(ActivePanel.KEYBOARD)
-                            },
-                        contentAlignment = Alignment.Center
-                    ) { Icon(Icons.Rounded.Search, tr("Search emoji"), tint = palette.onLetter, modifier = Modifier.size(22.dp)) }
-                }
-                itemsIndexed(sections, key = { _, section -> section.id }) { i, section ->
-                    EmojiTab(tab == i, palette, section.id, section.title) {
-                        hapticTick()
-                        openSection(i)
-                    }
+                PillButton("ABC", palette.func, palette.onFunc, font) {
+                    hapticTap()
+                    actions.togglePanel(ActivePanel.KEYBOARD)
                 }
             }
-            RepeatingBackspace(palette, settings) { actions.deleteBackward() }
+            Box(
+                Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
+                contentAlignment = Alignment.BottomEnd
+            ) {
+                Box(
+                    Modifier.height(42.dp).clip(RoundedCornerShape(21.dp)).background(Color(0xFFE8D1A3))
+                        .clickable {
+                            hapticTap()
+                            actions.deleteBackward()
+                        }
+                        .padding(horizontal = 18.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    GlyphIcon(Glyph.BACKSPACE, Color(0xFF2B251E), 20.dp)
+                }
+            }
         }
     }
 }
@@ -668,9 +696,8 @@ private fun EmojiCaret(color: Color) {
 }
 
 /**
- * In-place top swap for Emoji Search in HeaderBar (Toolbar slot):
- * Full-width Samsung-style rounded pill search bar with magnifying glass icon, query text field with blinking caret directly beside text,
- * and single locked ✕ clear/close button on the right.
+ * Single-slot top bar swap for Emoji Search in HeaderBar:
+ * ← Back button + [ 🔍 Search emoji... × ] Input pill + horizontal matching emoji results strip.
  */
 @Composable
 internal fun EmojiSearchBarInHeader(
@@ -683,55 +710,112 @@ internal fun EmojiSearchBarInHeader(
     val context = LocalContext.current
     val view = LocalView.current
     val query = state.emojiQuery
+    val cats = EmojiCatalog.categories
+    val recents = state.emojiRecents
+    val results by produceState(
+        initialValue = if (query.isBlank()) recents.mapNotNull { EmojiCatalog.item(it) }.distinct() else emptyList(),
+        query, cats
+    ) {
+        if (query.isBlank()) value = recents.mapNotNull { EmojiCatalog.item(it) }.distinct()
+        else {
+            delay(30L)
+            value = withContext(Dispatchers.Default) { EmojiCatalog.search(query, 30) }
+        }
+    }
+    val style = settings.emojiStyle
+    val glyphSize = settings.emojiSizeDp.dp
+    val searchFont = remember(context, settings) { FontRepository.resolve(context, settings) }
+    val emojiFont = remember(settings.emojiFontVersion, style) {
+        if (style == EmojiStyles.SAMSUNG) FontRepository.samsungEmoji(context)
+        else FontRepository.emoji(context, settings.emojiFontVersion)
+    }
+
+    val headerH = (if (settings.landscape) settings.headerHeightDp - 8f else settings.headerHeightDp).dp
+    val buttonSize = headerH - 2.dp
+    val pillHeight = headerH - 4.dp
+
     Row(
-        Modifier.fillMaxWidth().height(42.dp)
-            .clip(RoundedCornerShape(21.dp))
-            .background(palette.accentSoft)
-            .padding(horizontal = 8.dp, vertical = 2.dp),
+        Modifier.fillMaxWidth().height(headerH),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Icon(Icons.Rounded.Search, tr("Search emoji"), tint = palette.onAccentSoft, modifier = Modifier.size(20.dp))
+        SquishButton(
+            modifier = Modifier.requiredSize(buttonSize).clip(CircleShape).background(Color(0xFFE8D1A3)),
+            onClick = {
+                HapticsEngine.tick(context, view, settings)
+                state.emojiSearchActive = false
+                state.emojiQuery = ""
+                actions.togglePanel(ActivePanel.EMOJI)
+            }
+        ) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, tr("Back"), tint = Color(0xFF2B251E), modifier = Modifier.size(20.dp))
+        }
+
         Row(
-            Modifier.weight(1f).fillMaxHeight(),
+            Modifier.weight(1f).height(pillHeight).clip(RoundedCornerShape(22.dp))
+                .background(palette.accentSoft)
+                .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Icon(Icons.Rounded.Search, tr("Search"), tint = palette.onAccentSoft, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
             if (query.isEmpty()) {
                 EmojiCaret(palette.onAccentSoft)
                 Text(
                     tr("Search emoji…"),
-                    Modifier.padding(start = 4.dp).weight(1f),
-                    color = palette.onAccentSoft.copy(alpha = 0.55f),
-                    fontFamily = font, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    Modifier.padding(start = 2.dp).weight(1f),
+                    color = palette.onAccentSoft.copy(alpha = 0.5f),
+                    fontFamily = searchFont,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             } else {
                 Text(
                     query,
                     color = palette.onAccentSoft,
-                    fontFamily = font, fontSize = 14.sp, maxLines = 1
+                    fontFamily = searchFont,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    maxLines = 1
                 )
                 EmojiCaret(palette.onAccentSoft)
                 Spacer(Modifier.weight(1f))
-            }
-        }
-        // Single locked ✕ clear or close button on the right
-        SquishButton(
-            modifier = Modifier.requiredSize(32.dp).clip(CircleShape),
-            onClick = {
-                HapticsEngine.tick(context, view, settings)
-                if (query.isNotEmpty()) {
-                    state.emojiQuery = ""
-                } else {
-                    state.emojiSearchActive = false
+                Box(
+                    Modifier.requiredSize(20.dp).clip(CircleShape).clickable {
+                        HapticsEngine.tick(context, view, settings)
+                        state.emojiQuery = ""
+                    },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Close, tr("Clear"), tint = palette.onAccentSoft, modifier = Modifier.size(12.dp))
                 }
             }
+        }
+
+        Box(
+            Modifier.weight(1.1f).height(pillHeight),
+            contentAlignment = Alignment.CenterStart
         ) {
-            Icon(
-                Icons.Rounded.Close,
-                contentDescription = tr("Clear or close"),
-                tint = palette.onAccentSoft,
-                modifier = Modifier.size(18.dp)
-            )
+            if (results.isNotEmpty()) {
+                LazyRow(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    items(results.size, key = { "srch_row:${results[it].emoji}" }) { i ->
+                        val item = results[i]
+                        Box(
+                            Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).clickable {
+                                HapticsEngine.tick(context, null, settings)
+                                actions.commitEmoji(item.emoji)
+                            },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            EmojiGlyph(item.emoji, (glyphSize.value * 0.85f).dp, style, emojiFont)
+                        }
+                    }
+                }
+            } else if (query.isNotBlank()) {
+                Text(tr("Nothing found"), color = palette.muted, fontFamily = font, fontSize = 12.sp)
+            }
         }
     }
 }

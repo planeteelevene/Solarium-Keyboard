@@ -67,6 +67,90 @@ internal fun WhatsNewPage(onNavigate: (SettingsPage) -> Unit) {
             onClick = { onNavigate(SettingsPage.GESTURES) }
         )
     }
+
+    SettingsSection("Recent highlights") {
+        ActionItem(
+            Icons.Rounded.Brush,
+            "Theming & visual polish",
+            "Separate colour palettes for menus and the keyboard surface, a dedicated keyboard colour picker, manual number entry on sliders, rounded pill keys for Shift, Symbols, Delete, and Enter, bubbly pill styling for Microphone with matching colours, and a steady letters backdrop with lively motion when switching to symbols.",
+            onClick = { onNavigate(SettingsPage.THEMES) }
+        )
+        ActionItem(
+            Icons.Rounded.GridView,
+            "Layout & geometry",
+            "Pinned 1–0 number row across Letters, Symbols, and Symbols 2 with balanced special-character backfilling, plus locked height, row geometry, and alignment across page switches with zero stretching.",
+            onClick = { onNavigate(SettingsPage.LAYOUT) }
+        )
+        ActionItem(
+            Icons.Rounded.Navigation,
+            "Typing & cursor control",
+            "Omnidirectional free-roam cursor movement and two-way Shift + Spacebar text selection alongside Shift double-tap Caps Lock and new-sentence autocorrect.",
+            onClick = { onNavigate(SettingsPage.GESTURES) }
+        )
+    }
+
+    SettingsSection("Core features included") {
+        ActionItem(
+            Icons.Rounded.Extension,
+            "Customisation & mods",
+            "Material You theming from your wallpaper or any colour you choose, custom button rearrangement and emoji-tab icons, and JavaScript mods for custom panels, buttons, keys, events, and suggestions.",
+            onClick = { onNavigate(SettingsPage.PLUGINS) }
+        )
+        ActionItem(
+            Icons.Rounded.Language,
+            "Languages & emoji",
+            "Multi-language typing with frequency dictionaries, Pinyin, Kana, Hangul, and Telex, plus full Unicode 16 emoji with search and built-in styles.",
+            onClick = { onNavigate(SettingsPage.LANGUAGES) }
+        )
+        ActionItem(
+            Icons.Rounded.Gesture,
+            "Gestures & everyday tools",
+            "Omnidirectional spacebar swipe cursor control, Backspace swipe word deletion, Shift + Spacebar text selection, adaptive suggestions and auto-correction that learn your words, translator, GIFs, clipboard, and voice input.",
+            onClick = { onNavigate(SettingsPage.GESTURES) }
+        )
+        ActionItem(
+            Icons.Rounded.Category,
+            "Categorised settings & path search",
+            "Clear categories in the settings menu so you can find options faster, alongside a search memory feature that displays the exact path whenever you search.",
+            onClick = { onNavigate(SettingsPage.HOME) }
+        )
+        ActionItem(
+            Icons.Rounded.History,
+            "Scroll position memory",
+            "Remembers your last scroll position, bringing you right back to where you left off when you return to a screen.",
+            onClick = { onNavigate(SettingsPage.SIZE) }
+        )
+        ActionItem(
+            Icons.Rounded.Search,
+            "Updated emoji search bar",
+            "Refreshed the emoji search bar section for quicker, cleaner discovery.",
+            onClick = { onNavigate(SettingsPage.EMOJI_STYLE) }
+        )
+        ActionItem(
+            Icons.Rounded.Translate,
+            "Universal language selection",
+            "Select and manage languages universally across the entire app.",
+            onClick = { onNavigate(SettingsPage.LANGUAGES) }
+        )
+        ActionItem(
+            Icons.Rounded.Animation,
+            "Smoother animations & bug fixes",
+            "Tweaked interface animations for a noticeably smoother feel, squashed several bugs, and polished the whole app.",
+            onClick = { onNavigate(SettingsPage.ANIMATIONS) }
+        )
+        ActionItem(
+            Icons.Rounded.DataArray,
+            "Paired symbols support",
+            "Automatic pairing and quick-access support for matching delimiters and quotation marks, keeping the cursor positioned neatly inside the pair for faster typing.",
+            onClick = { onNavigate(SettingsPage.TYPING) }
+        )
+        ActionItem(
+            Icons.Rounded.AutoAwesome,
+            "And many more",
+            "Continuous updates bringing state-of-the-art keyboard performance, customization, and seamless typing experiences.",
+            onClick = { onNavigate(SettingsPage.HOME) }
+        )
+    }
 }
 
 @Composable

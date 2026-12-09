@@ -562,43 +562,27 @@ internal fun KeyboardScreen(
                         ) else Modifier
                     )
             ) {
+            val lockedDp = if (state.lockedKeyboardHeightPx > 0) with(LocalDensity.current) { state.lockedKeyboardHeightPx.toDp() } else Dp.Unspecified
             Column(
                 modifier = Modifier.fillMaxWidth()
+                    .then(if (!state.emojiSearchActive && panel == ActivePanel.KEYBOARD) {
+                        Modifier.onSizeChanged { size -> if (size.height > 0) state.lockedKeyboardHeightPx = size.height }
+                    } else Modifier)
+                    .then(if (state.emojiSearchActive && panel == ActivePanel.KEYBOARD && lockedDp != Dp.Unspecified) {
+                        Modifier.height(lockedDp)
+                    } else Modifier)
                     .then(if (modScreen?.panel != null) Modifier.onSizeChanged { keyAreaHeight = it.height } else Modifier)
                     .then(if (ModFx.layerActive) Modifier.modKeyboardLayer() else Modifier)
                     .padding(horizontal = settings.sidePaddingDp.dp, vertical = gap),
                 verticalArrangement = Arrangement.spacedBy(gap)
             ) {
-            val headerH = (if (settings.landscape) settings.headerHeightDp - 8f else settings.headerHeightDp).dp
-            val topContainerHeight = headerH + headerH
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(topContainerHeight)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalArrangement = Arrangement.spacedBy(gap)
-                ) {
-                    if (state.emojiSearchActive && panel == ActivePanel.KEYBOARD) {
-                        Box(Modifier.fillMaxWidth().height(headerH), contentAlignment = Alignment.Center) {
-                            EmojiResultsStrip(state, actions, palette, settings, font)
-                        }
-                    } else {
-                        Box(Modifier.fillMaxWidth().height(headerH), contentAlignment = Alignment.Center) {
-                            if (settings.editBar && !settings.landscape) {
-                                EditBar(state, actions, settings, palette)
-                            }
-                        }
-                    }
-
-                    if (settings.showHeader || panel != ActivePanel.KEYBOARD || state.toolbarOpen || state.emojiSearchActive) {
-                        Box(Modifier.fillMaxWidth().height(headerH), contentAlignment = Alignment.Center) {
-                            HeaderBar(state, actions, settings, palette, font, spec)
-                        }
-                    }
-                }
+            if (settings.editBar && !settings.landscape) {
+                EditBar(state, actions, settings, palette)
+            }
+            if (state.emojiSearchActive && panel == ActivePanel.KEYBOARD) {
+                EmojiSearchBarInHeader(state, actions, palette, settings = settings)
+            } else if ((settings.showHeader || panel != ActivePanel.KEYBOARD || state.toolbarOpen) && panel != ActivePanel.TRANSLATE) {
+                HeaderBar(state, actions, settings, palette, font, spec)
             }
             if (panel == ActivePanel.TRANSLATE) TranslatorBar(state, actions, settings, palette, font)
             if (panel == ActivePanel.EMOJI_SEARCH) EmojiSearchBar(state, actions, settings, palette, font)
@@ -613,6 +597,7 @@ internal fun KeyboardScreen(
                 val targetBody = when (panel) {
                     ActivePanel.EMOJI, ActivePanel.GIF, ActivePanel.CLIPBOARD, ActivePanel.VOICE, ActivePanel.PLUGINS ->
                         KeyboardBody(panel)
+                    ActivePanel.TRANSLATE -> KeyboardBody(ActivePanel.KEYBOARD, state.symbolsPage, lang)
                     else -> KeyboardBody(panel, state.symbolsPage, lang)
                 }
                 if (settings.panelAnimations && settings.animPanel != "NONE") {

@@ -194,7 +194,8 @@ enum class SettingsPage(val title: String, val subtitle: String, val icon: Image
     TOOLBAR("Toolbar", "Button order and visibility", Icons.Rounded.DragIndicator, ExpressiveShapePreset.FLOWER_6),
     LANGUAGES("Languages", "Layouts, Chinese and Japanese input, suggestion dictionaries", Icons.Rounded.Language, ExpressiveShapePreset.COOKIE_12),
     MY_WORDS("My dictionary", "Add your own words: accented forms, names, terms", Icons.Rounded.MenuBook, ExpressiveShapePreset.SUNNY_8),
-    TYPING("Suggestions and corrections", "Auto-correction, dashes, capitalisation, AI correction, incognito", Icons.Rounded.Spellcheck, ExpressiveShapePreset.SUNNY_8),
+    AI_AGENTS("AI agents", "Proofreading, tone, API keys, models, clean dictation", Icons.Rounded.AutoAwesome, ExpressiveShapePreset.SUNNY_8),
+    TYPING("Suggestions and corrections", "Auto-correction, dashes, capitalisation, incognito", Icons.Rounded.Spellcheck, ExpressiveShapePreset.SUNNY_8),
     GESTURES("Gestures and speed", "Swipe typing, swipes on the space bar and ⌫, long-press, paired symbols", Icons.Rounded.Gesture, ExpressiveShapePreset.CLOVER_4),
     CLIPBOARD("Clipboard and GIFs", "History, how much to keep, screenshots in the clipboard, GIFs", Icons.Rounded.ContentPaste, ExpressiveShapePreset.FLOWER_6),
     FEEDBACK("Vibration and sound", "Strength, duration and character of the response", Icons.Rounded.Vibration, ExpressiveShapePreset.COOKIE_12),
@@ -218,8 +219,8 @@ private enum class SettingsTab(val title: String, val icon: ImageVector, val pag
     )),
     KEYBOARD("Keyboard", Icons.Rounded.Keyboard, listOf(
         SettingsPage.SIZE, SettingsPage.KEYS, SettingsPage.LAYOUT, SettingsPage.GESTURES,
-        SettingsPage.LANGUAGES, SettingsPage.TYPING, SettingsPage.MY_WORDS, SettingsPage.TOOLBAR,
-        SettingsPage.CLIPBOARD, SettingsPage.FEEDBACK, SettingsPage.POWER
+        SettingsPage.TOOLBAR, SettingsPage.LANGUAGES, SettingsPage.TYPING, SettingsPage.MY_WORDS,
+        SettingsPage.AI_AGENTS, SettingsPage.CLIPBOARD, SettingsPage.FEEDBACK, SettingsPage.POWER
     )),
     APP("Settings", Icons.Rounded.Settings, listOf(
         SettingsPage.BACKUP
@@ -332,13 +333,33 @@ private fun SettingsNavigation(settings: KeyboardSettings) {
     var history by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(arrayListOf<SettingsPage>()) }
     val page = history.lastOrNull() ?: SettingsPage.HOME
     var section by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(SettingsTab.APPEARANCE) }
-    val back: () -> Unit = { history = ArrayList(history.dropLast(1)) }
+    var targetSettingId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+
+    val back: () -> Unit = {
+        targetSettingId = null
+        history = ArrayList(history.dropLast(1))
+    }
     val navigate: (SettingsPage) -> Unit = { next ->
+        targetSettingId = null
         if (next == SettingsPage.HOME) history = arrayListOf()
         else if (next != page) history = ArrayList(history + next)
     }
+    val navigateWithTarget: (SettingsPage, String?) -> Unit = { next, targetId ->
+        targetSettingId = targetId
+        val tab = SettingsTab.entries.firstOrNull { tab -> next in tab.pages }
+        if (tab != null) {
+            section = tab
+        }
+        if (next == SettingsPage.HOME) {
+            if (targetId == "keyboard_preview") {
+                section = SettingsTab.KEYBOARD
+            }
+            history = arrayListOf()
+        } else if (next != page) history = ArrayList(history + next)
+    }
     val selectSection: (SettingsTab) -> Unit = {
         section = it
+        targetSettingId = null
         history = arrayListOf()
     }
 
@@ -362,7 +383,7 @@ private fun SettingsNavigation(settings: KeyboardSettings) {
         Row(Modifier.fillMaxSize()) {
             Box(Modifier.width(if (widthDp >= 1200) 420.dp else 360.dp).fillMaxHeight()) {
                 SettingsPageScaffold(SettingsPage.HOME, settings, onNavigate = navigate, selected = detail,
-                    section = section, onSection = selectSection)
+                    section = section, onSection = selectSection, targetSettingId = targetSettingId, onClearTarget = { targetSettingId = null }, navigateWithTarget = navigateWithTarget)
             }
             Box(Modifier.weight(1f).fillMaxHeight()) {
                 AnimatedContent(
@@ -376,7 +397,7 @@ private fun SettingsNavigation(settings: KeyboardSettings) {
                     SettingsPageScaffold(p, settings, onNavigate = {
                         if (history.isEmpty() && it != SettingsPage.HOME) history = arrayListOf(p, it)
                         else navigate(it)
-                    }, showBack = history.isNotEmpty(), onBack = back)
+                    }, showBack = history.isNotEmpty(), onBack = back, targetSettingId = targetSettingId, onClearTarget = { targetSettingId = null }, navigateWithTarget = navigateWithTarget)
                 }
             }
         }
@@ -400,7 +421,7 @@ private fun SettingsNavigation(settings: KeyboardSettings) {
     ) { p ->
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Box(Modifier.widthIn(max = 720.dp)) {
-                SettingsPageScaffold(p, settings, onNavigate = navigate, section = section, onSection = selectSection, onBack = back)
+                SettingsPageScaffold(p, settings, onNavigate = navigate, section = section, onSection = selectSection, onBack = back, targetSettingId = targetSettingId, onClearTarget = { targetSettingId = null }, navigateWithTarget = navigateWithTarget)
             }
         }
     }
@@ -411,7 +432,10 @@ private fun SettingsPageScaffold(
     page: SettingsPage, settings: KeyboardSettings, onNavigate: (SettingsPage) -> Unit,
     selected: SettingsPage? = null, showBack: Boolean = page != SettingsPage.HOME,
     section: SettingsTab = SettingsTab.APPEARANCE, onSection: (SettingsTab) -> Unit = {},
-    onBack: () -> Unit = { onNavigate(page.parent) }
+    onBack: () -> Unit = { onNavigate(page.parent) },
+    targetSettingId: String? = null,
+    onClearTarget: () -> Unit = {},
+    navigateWithTarget: (SettingsPage, String?) -> Unit = { p, _ -> onNavigate(p) }
 ) {
     val home = page == SettingsPage.HOME
     val scrollKey = remember(page, section, settings.classicSettingsUi) {
@@ -504,14 +528,22 @@ private fun SettingsPageScaffold(
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                CompositionLocalProvider(LocalSettingsFilter provides if (hasOwnSearch || home) "" else filterQuery) {
+                CompositionLocalProvider(
+                    LocalTargetSettingId provides targetSettingId,
+                    LocalClearTarget provides onClearTarget,
+                    LocalSettingsScrollState provides scrollState,
+                    LocalSettingsFilter provides if (hasOwnSearch || home) "" else filterQuery
+                ) {
                     if (home && homeQuery.isNotBlank()) {
                         val found = SettingsSearch.find(homeQuery)
                         SettingsSection(tr("Found: {0}", found.size)) {
                             if (found.isEmpty()) GroupItem { Text(tr("Nothing found"), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                            found.forEach { (title, p, path) ->
-                                val breadcrumb = if (title.equals(path, ignoreCase = true)) path else "$title ➜ $path"
-                                ActionItem(p.icon, title, breadcrumb, onClick = { onNavigate(p) })
+                            found.forEach { item ->
+                                val breadcrumb = if (item.title.equals(item.path, ignoreCase = true)) item.path else "${item.title} ➜ ${item.path}"
+                                ActionItem(item.page.icon, item.title, breadcrumb, onClick = {
+                                    navigateWithTarget(item.page, item.targetId)
+                                    homeQuery = ""
+                                })
                             }
                         }
                     } else {
@@ -537,6 +569,7 @@ private fun SettingsPageScaffold(
                         SettingsPage.TOOLBAR -> ToolbarPage(settings)
                         SettingsPage.LANGUAGES -> LanguagesPage(settings)
                         SettingsPage.MY_WORDS -> MyWordsPage(settings)
+                        SettingsPage.AI_AGENTS -> AiAgentsPage(settings)
                         SettingsPage.TYPING -> TypingPage(settings, SettingsPage.TYPING)
                         SettingsPage.GESTURES -> TypingPage(settings, SettingsPage.GESTURES)
                         SettingsPage.CLIPBOARD -> TypingPage(settings, SettingsPage.CLIPBOARD)
@@ -638,12 +671,19 @@ private fun HomePage(settings: KeyboardSettings, onNavigate: (SettingsPage) -> U
             }
         }
         SettingsSection("Layout, Keys & Toolbar") {
-            for (p in listOf(SettingsPage.SIZE, SettingsPage.KEYS, SettingsPage.LAYOUT, SettingsPage.GESTURES)) {
+            for (p in listOf(SettingsPage.SIZE, SettingsPage.KEYS, SettingsPage.LAYOUT, SettingsPage.GESTURES, SettingsPage.TOOLBAR)) {
                 CategoryTile(p, i++, selected = p == selected || p == selected?.parent, expressive = expressive) { onNavigate(p) }
             }
+            ToggleItem(
+                icon = Icons.Rounded.Visibility,
+                title = "Keyboard preview",
+                subtitle = "Show a mini keyboard in the appearance sections",
+                checked = settings.showKeyboardPreview,
+                id = "keyboard_preview"
+            ) { KeyboardPrefs.edit(context) { putBoolean("show_keyboard_preview", it) } }
         }
         SettingsSection("Core Typing & Text") {
-            for (p in listOf(SettingsPage.LANGUAGES, SettingsPage.TYPING, SettingsPage.MY_WORDS, SettingsPage.TOOLBAR)) {
+            for (p in listOf(SettingsPage.LANGUAGES, SettingsPage.TYPING, SettingsPage.MY_WORDS, SettingsPage.AI_AGENTS)) {
                 CategoryTile(p, i++, selected = p == selected || p == selected?.parent, expressive = expressive) { onNavigate(p) }
             }
         }
@@ -701,12 +741,19 @@ private fun HomePage(settings: KeyboardSettings, onNavigate: (SettingsPage) -> U
     }
     if (section == SettingsTab.KEYBOARD) {
         SettingsSection("Layout, Keys & Toolbar") {
-            for (p in listOf(SettingsPage.SIZE, SettingsPage.KEYS, SettingsPage.LAYOUT, SettingsPage.GESTURES)) {
+            for (p in listOf(SettingsPage.SIZE, SettingsPage.KEYS, SettingsPage.LAYOUT, SettingsPage.GESTURES, SettingsPage.TOOLBAR)) {
                 CategoryTile(p, i++, selected = p == selected || p == selected?.parent, expressive = expressive) { onNavigate(p) }
             }
+            ToggleItem(
+                icon = Icons.Rounded.Visibility,
+                title = "Keyboard preview",
+                subtitle = "Show a mini keyboard in the appearance sections",
+                checked = settings.showKeyboardPreview,
+                id = "keyboard_preview"
+            ) { KeyboardPrefs.edit(context) { putBoolean("show_keyboard_preview", it) } }
         }
         SettingsSection("Core Typing & Text") {
-            for (p in listOf(SettingsPage.LANGUAGES, SettingsPage.TYPING, SettingsPage.MY_WORDS, SettingsPage.TOOLBAR)) {
+            for (p in listOf(SettingsPage.LANGUAGES, SettingsPage.TYPING, SettingsPage.MY_WORDS, SettingsPage.AI_AGENTS)) {
                 CategoryTile(p, i++, selected = p == selected || p == selected?.parent, expressive = expressive) { onNavigate(p) }
             }
         }
@@ -1209,12 +1256,6 @@ internal fun AboutContent(
             "No bottom bar — all sections in a single list",
             settings.classicSettingsUi
         ) { KeyboardPrefs.edit(context) { putBoolean("classic_settings_ui", it) } }
-        ToggleItem(
-            Icons.Rounded.Visibility,
-            "Keyboard preview",
-            "Show a mini keyboard in the appearance sections",
-            settings.showKeyboardPreview
-        ) { KeyboardPrefs.edit(context) { putBoolean("show_keyboard_preview", it) } }
     }
     var crash by remember { mutableStateOf(CrashLog.read(context)) }
     crash?.let { report ->

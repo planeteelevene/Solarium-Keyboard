@@ -786,7 +786,7 @@ object WordPredictorEngine {
                         if (w.isEmpty()) continue
                         val lang = c.getString(1)?.substringBefore('_')?.substringBefore('-')?.lowercase().orEmpty().ifEmpty { "*" }
                         words += "$lang:${w.lowercase()}"
-                        val sc = c.getString(2)?.trim()?.lowercase()
+                        val sc = c.getString(2)?.trim()
                         if (!sc.isNullOrEmpty()) shortcuts[sc] = w
                     }
                 }
@@ -950,16 +950,65 @@ object WordPredictorEngine {
     /** Предел «Моего словаря» на язык: больше подсказки только замедляют набор. */
     const val MAX_MY_WORDS = 100_000
 
-    /** «Мой словарь»: слова, которые пользователь добавил сам (с диакритикой и т. п.). Ключ — код словаря языка. */
-    fun readMyWords(context: Context): Map<String, List<String>> = runCatching {
-        val raw = context.applicationContext.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE).getString(KEY_MY_WORDS, null)
-            ?: return@runCatching emptyMap()
-        val json = JSONObject(raw)
-        json.keys().asSequence().associateWith { k ->
-            val a = json.getJSONArray(k)
-            (0 until a.length()).map { a.getString(it) }
+    private const val KEY_SEEDED_DEFAULT_DICT = "seeded_default_dict_v1"
+
+    fun ensureDefaultDictionarySeeded(context: Context) {
+        val app = context.applicationContext
+        val prefs = app.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(KEY_SEEDED_DEFAULT_DICT, false)) return
+
+        runCatching {
+            val jsonStr = app.assets.open("default_personal_dictionary.json").bufferedReader().use { it.readText() }
+            val root = JSONObject(jsonStr)
+            val entries = root.getJSONArray("entries")
+
+            val allWords = readMyWords(app).toMutableMap()
+            val enWords = allWords["en"]?.toMutableList() ?: mutableListOf()
+            val existingWordsSet = enWords.toHashSet()
+
+            val allShortcuts = readMyShortcuts(app).toMutableMap()
+
+            for (i in 0 until entries.length()) {
+                val obj = entries.getJSONObject(i)
+                val word = obj.optString("word").trim()
+                if (word.isNotEmpty()) {
+                    if (!existingWordsSet.contains(word)) {
+                        enWords.add(word)
+                        existingWordsSet.add(word)
+                    }
+                    val scArray = obj.optJSONArray("shortcuts")
+                    if (scArray != null) {
+                        for (j in 0 until scArray.length()) {
+                            val sc = scArray.optString(j).trim()
+                            if (sc.isNotEmpty() && !allShortcuts.containsKey(sc)) {
+                                allShortcuts[sc] = word
+                            }
+                        }
+                    }
+                }
+            }
+
+            allWords["en"] = enWords
+            writeMyWords(app, allWords)
+            writeMyShortcuts(app, allShortcuts)
+            prefs.edit().putBoolean(KEY_SEEDED_DEFAULT_DICT, true).apply()
+            myShortcuts = allShortcuts
         }
-    }.getOrDefault(emptyMap())
+    }
+
+    /** «Мой словарь»: слова, которые пользователь добавил сам (с диакритикой и т. п.). Ключ — код словаря языка. */
+    fun readMyWords(context: Context): Map<String, List<String>> {
+        ensureDefaultDictionarySeeded(context)
+        return runCatching {
+            val raw = context.applicationContext.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE).getString(KEY_MY_WORDS, null)
+                ?: return@runCatching emptyMap()
+            val json = JSONObject(raw)
+            json.keys().asSequence().associateWith { k ->
+                val a = json.getJSONArray(k)
+                (0 until a.length()).map { a.getString(it) }
+            }
+        }.getOrDefault(emptyMap())
+    }
 
     private fun writeMyWords(context: Context, map: Map<String, List<String>>) {
         val json = JSONObject()
@@ -970,15 +1019,18 @@ object WordPredictorEngine {
     private const val KEY_MY_SHORTCUTS = "my_shortcuts"
 
     /** Пользовательские сокращения: «сокращение» → «полный текст» («омв» → «on my way»). */
-    fun readMyShortcuts(context: Context): Map<String, String> = runCatching {
-        val raw = context.applicationContext.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE).getString(KEY_MY_SHORTCUTS, null)
-            ?: return@runCatching emptyMap()
-        val json = JSONObject(raw)
-        json.keys().asSequence().mapNotNull { k ->
-            val v = json.optString(k)
-            if (v.isEmpty()) null else k to v
-        }.toMap()
-    }.getOrDefault(emptyMap())
+    fun readMyShortcuts(context: Context): Map<String, String> {
+        ensureDefaultDictionarySeeded(context)
+        return runCatching {
+            val raw = context.applicationContext.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE).getString(KEY_MY_SHORTCUTS, null)
+                ?: return@runCatching emptyMap()
+            val json = JSONObject(raw)
+            json.keys().asSequence().mapNotNull { k ->
+                val v = json.optString(k)
+                if (v.isEmpty()) null else k to v
+            }.toMap()
+        }.getOrDefault(emptyMap())
+    }
 
     private fun writeMyShortcuts(context: Context, map: Map<String, String>) {
         val json = JSONObject()
@@ -988,7 +1040,7 @@ object WordPredictorEngine {
 
     /** Добавляет или обновляет сокращение. Сокращение — одно слово без пробелов, полный текст — любой. */
     fun addMyShortcut(context: Context, shortcut: String, phrase: String): Boolean {
-        val s = shortcut.trim().lowercase()
+        val s = shortcut.trim()
         val p = phrase.trim()
         if (s.isEmpty() || p.isEmpty() || s.any { it.isWhitespace() }) return false
         val app = context.applicationContext
@@ -1003,7 +1055,7 @@ object WordPredictorEngine {
     fun removeMyShortcut(context: Context, shortcut: String) {
         val app = context.applicationContext
         val all = readMyShortcuts(app).toMutableMap()
-        if (all.remove(shortcut.trim().lowercase()) != null) {
+        if (all.remove(shortcut.trim()) != null) {
             writeMyShortcuts(app, all)
             myShortcuts = all
         }
@@ -1027,11 +1079,8 @@ object WordPredictorEngine {
             val w = token.trim().trim('.', '!', '?', ':', '"', '«', '»', '(', ')', '[', ']', '“', '”', '„')
                 .replace('’', '\'').replace('ʼ', '\'')
             if (w.length < 2 || w.length > 40 || !w.all(::isWordChar)) return false
-            // регистр сохраняем: имена и названия («Анна», «iPhone») подсказываются так, как их записали;
-            // слово целиком заглавными («ПРИВЕТ») — не повод всегда писать капсом
-            val lower = w.lowercase()
-            if (!known.add(lower)) return false
-            fresh.add(if (w.length > 1 && w.all { !it.isLetter() || it.isUpperCase() }) lower else w)
+            if (!known.add(w)) return false
+            fresh.add(w)
             return true
         }
     }
@@ -1098,7 +1147,7 @@ object WordPredictorEngine {
         val code = lang.dict ?: lang.id
         val all = readMyWords(app).toMutableMap()
         val old = all[code].orEmpty()
-        val known = old.mapTo(HashSet()) { it.lowercase() }
+        val known = old.mapTo(HashSet()) { it }
         val collector = MyWordCollector(known)
         var i = 0
         while (i < raw.length && !collector.full) {
@@ -1108,7 +1157,7 @@ object WordPredictorEngine {
             if (i > start) collector.add(raw.substring(start, i))
         }
         // слово сразу «знакомое», но не самое частое: небольшой список запоминаем и движком
-        if (collector.tokens <= 200) for (w in collector.fresh) learn(lang, "", w.lowercase(), LEARNED)
+        if (collector.tokens <= 200) for (w in collector.fresh) learn(lang, "", w, LEARNED)
         val added = collector.fresh.size
         if (added > 0) {
             // новые слова дописываются в конец: список растёт снизу, а не подсовывает свежие наверх
@@ -1131,7 +1180,7 @@ object WordPredictorEngine {
         val code = lang.dict ?: lang.id
         val all = readMyWords(app).toMutableMap()
         val old = all[code].orEmpty()
-        val known = old.mapTo(HashSet()) { it.lowercase() }
+        val known = old.mapTo(HashSet()) { it }
         val collector = MyWordCollector(known)
         val lines = BoundedLines(textReader(input), 1 shl 20)
         var first = true
@@ -1165,7 +1214,7 @@ object WordPredictorEngine {
             if (lines.cut) break
         }
         // как в addMyWords: небольшой список слово сразу «знакомое» и для движка, большой файл его не засоряет
-        if (collector.tokens <= 200) for (w in collector.fresh) learn(lang, "", w.lowercase(), LEARNED)
+        if (collector.tokens <= 200) for (w in collector.fresh) learn(lang, "", w, LEARNED)
         val added = collector.fresh.size
         if (added > 0) {
             // как в addMyWords: новые слова дописываются в конец списка
@@ -1219,8 +1268,8 @@ object WordPredictorEngine {
                     val a = json.getJSONArray(code)
                     val incoming = (0 until a.length()).map { a.getString(it) }
                     val old = all[code].orEmpty()
-                    val known = old.mapTo(HashSet()) { it.lowercase() }
-                    val fresh = incoming.filter { known.add(it.lowercase()) }
+                    val known = old.mapTo(HashSet()) { it }
+                    val fresh = incoming.filter { known.add(it) }
                     my += incoming.size
                     if (fresh.isNotEmpty()) {
                         all[code] = (old + fresh).take(MAX_MY_WORDS)
@@ -1242,7 +1291,7 @@ object WordPredictorEngine {
         writeMyWords(app, all)
         // слово могли выучить под любым языком с этим словарём
         val ids = Languages.all.filter { (it.dict ?: it.id) == code }.map { it.id }.ifEmpty { listOf(lang.id) }
-        list.forEach { w -> ids.forEach { id -> userWords.remove("$id:${w.lowercase()}") } }
+        list.forEach { w -> ids.forEach { id -> userWords.remove("$id:$w") } }
         scheduleSave(500L)
         invalidate(code, sameFiles = true)
     }
@@ -1253,10 +1302,9 @@ object WordPredictorEngine {
         val code = lang.dict ?: lang.id
         val all = readMyWords(app).toMutableMap()
         val list = all[code] ?: return
-        val lower = word.lowercase()
-        all[code] = list.filterNot { it.lowercase() == lower }
+        all[code] = list.filterNot { it == word }
         writeMyWords(app, all)
-        forget(lang, lower)
+        forget(lang, word)
         invalidate(code, sameFiles = true)
     }
 
@@ -1264,22 +1312,21 @@ object WordPredictorEngine {
     fun updateMyWord(context: Context, lang: KeyboardLanguage, old: String, new: String) {
         val o = old.trim()
         val n = new.trim()
-        if (o.isEmpty() || n.isEmpty() || n.equals(o, ignoreCase = true)) return
+        if (o.isEmpty() || n.isEmpty() || n.equals(o, ignoreCase = false)) return
         val app = context.applicationContext
         appContext = appContext ?: app
         val code = lang.dict ?: lang.id
         val all = readMyWords(app).toMutableMap()
         val list = all[code] ?: return
-        val lower = o.lowercase()
-        val idx = list.indexOfFirst { it.lowercase() == lower }
+        val idx = list.indexOfFirst { it == o }
         if (idx < 0) return
         // такое слово уже есть в списке — правка просто сливается с ним, дубликат не появляется
-        val exists = list.withIndex().any { (i, w) -> i != idx && w.lowercase() == n.lowercase() }
+        val exists = list.withIndex().any { (i, w) -> i != idx && w == n }
         all[code] = if (exists) list.filterIndexed { i, _ -> i != idx }
         else list.toMutableList().also { it[idx] = n }
         writeMyWords(app, all)
-        forget(lang, lower)
-        learn(lang, "", n.lowercase(), LEARNED)
+        forget(lang, o)
+        learn(lang, "", n, LEARNED)
         invalidate(code, sameFiles = true)
     }
 
@@ -2593,7 +2640,7 @@ object WordPredictorEngine {
         val b = words.getOrElse(1) { "" }
         val c = words.getOrElse(2) { "" }
         val left = if (undo != null) {
-            SuggestionChipModel("◀ ${undo.originalWord}", undo.originalWord, isUndo = true)
+            SuggestionChipModel("< ${undo.originalWord}", undo.originalWord, isUndo = true)
         } else SuggestionChipModel(b, b)
         val right = if (undo != null) SuggestionChipModel(b, b) else SuggestionChipModel(c, c)
         return PredictionSnapshot(listOf(left, SuggestionChipModel(a, a, isPrimary = true), right), null, "")

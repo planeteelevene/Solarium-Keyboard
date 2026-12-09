@@ -68,7 +68,9 @@ object Updater {
 
     /** «11.1.10» > «11.1.9»: сравниваем числа по порядку. */
     internal fun newer(remote: String, local: String): Boolean {
-        fun parts(v: String) = v.trim().removePrefix("v").substringBefore('-').split('.').map { it.toIntOrNull() ?: 0 }
+        fun parts(v: String) = v.trim().removePrefix("v").substringBefore('-').split('.').map { part ->
+            part.filter { it.isDigit() }.toIntOrNull() ?: 0
+        }
         val a = parts(remote)
         val b = parts(local)
         for (i in 0 until maxOf(a.size, b.size)) {
@@ -123,7 +125,7 @@ object Updater {
     }
 
     private fun readRelease(release: JSONObject): UpdateInfo? {
-        val tag = release.optString("tag_name").takeIf { Regex("^v?\\d+(\\.\\d+)+(?:-[A-Za-z0-9.-]+)?$").matches(it) } ?: return null
+        val tag = release.optString("tag_name").takeIf { Regex("^v?\\d+(?:\\.\\d+)+[A-Za-z]?(?:-[A-Za-z0-9.-]+)?$").matches(it) } ?: return null
         val assets = release.optJSONArray("assets") ?: return null
         var best: JSONObject? = null
         for (i in 0 until assets.length()) {

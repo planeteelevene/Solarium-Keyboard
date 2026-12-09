@@ -70,6 +70,9 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -368,9 +371,15 @@ internal fun Modifier.roundedLayer(radius: () -> androidx.compose.ui.unit.Dp): M
     clip = true
 }
 
+internal val LocalTargetSettingId = compositionLocalOf<String?> { null }
+internal val LocalClearTarget = compositionLocalOf<() -> Unit> { {} }
+internal val LocalSettingsScrollState = compositionLocalOf<ScrollState?> { null }
+
 /** Group item: on press the corners "swell" — M3 Expressive shape morphing. */
 @Composable
 internal fun GroupItem(
+    id: String? = null,
+    title: String? = null,
     onClick: (() -> Unit)? = null,
     filterTitle: String? = null,
     filterSubtitle: String? = null,
@@ -381,9 +390,54 @@ internal fun GroupItem(
     val pressed by interaction.collectIsPressedAsState()
     // inner corners of 4 dp — the M3 list specification; on press the corners "swell"
     val corner = animateDpAsState(if (pressed) 22.dp else 4.dp, spring(dampingRatio = 0.6f, stiffness = 700f), label = "itemCorner")
+
+    val currentTargetId = LocalTargetSettingId.current
+    val clearTarget = LocalClearTarget.current
+    val scrollState = LocalSettingsScrollState.current
+    val normalizedTitle = title?.lowercase()?.replace(Regex("[^a-z0-9]+"), "_")?.trim('_')
+    val isTarget = currentTargetId != null && (
+        (id != null && currentTargetId == id) ||
+        (normalizedTitle != null && currentTargetId == normalizedTitle) ||
+        (title != null && currentTargetId.equals(title, ignoreCase = true))
+    )
+
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val coroutineScope = rememberCoroutineScope()
+    var isHighlighted by rememberSaveable(currentTargetId, id, title) { mutableStateOf(isTarget) }
+    var scrolledToTarget by remember { mutableStateOf(false) }
+    val highlightAnim = remember { Animatable(0f) }
+
+    LaunchedEffect(isHighlighted) {
+        if (isHighlighted) {
+            kotlinx.coroutines.delay(180)
+            repeat(3) {
+                highlightAnim.animateTo(0.28f, animationSpec = tween(200))
+                highlightAnim.animateTo(0f, animationSpec = tween(200))
+            }
+            isHighlighted = false
+            clearTarget()
+        }
+    }
+
+    val highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = highlightAnim.value)
+
     // the corner is read only in the layer: while it "swells", the item isn't recomposed on every frame
     Box(
-        Modifier.fillMaxWidth().roundedLayer { corner.value }.background(MaterialTheme.colorScheme.surfaceBright)
+        Modifier.fillMaxWidth()
+            .bringIntoViewRequester(bringIntoViewRequester)
+            .onGloballyPositioned { coordinates ->
+                if (isHighlighted && !scrolledToTarget && scrollState != null) {
+                    scrolledToTarget = true
+                    coroutineScope.launch {
+                        val rowY = coordinates.positionInParent().y
+                        val target = (rowY - 250f).coerceIn(0f, scrollState.maxValue.toFloat())
+                        scrollState.animateScrollTo(target.roundToInt())
+                    }
+                }
+            }
+            .roundedLayer { corner.value }
+            .background(highlightColor)
+            .background(MaterialTheme.colorScheme.surfaceBright)
             .then(
                 if (onClick != null) Modifier.clickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick)
                 else Modifier
@@ -412,9 +466,16 @@ internal fun ItemTitle(icon: ImageVector, title: String, subtitle: String?) {
 }
 
 @Composable
-internal fun ToggleItem(icon: ImageVector, title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ToggleItem(
+    icon: ImageVector,
+    title: String,
+    subtitle: String?,
+    checked: Boolean,
+    id: String? = null,
+    onChange: (Boolean) -> Unit
+) {
     if (filterHidden(title, subtitle)) return
-    GroupItem(onClick = { onChange(!checked) }) {
+    GroupItem(id = id, title = title, onClick = { onChange(!checked) }) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -438,10 +499,11 @@ internal fun ActionItem(
     title: String,
     subtitle: String?,
     onClick: () -> Unit,
-    trailing: (@Composable () -> Unit)? = null
+    trailing: (@Composable () -> Unit)? = null,
+    id: String? = null
 ) {
     if (filterHidden(title, subtitle)) return
-    GroupItem(onClick = onClick) {
+    GroupItem(id = id, title = title, onClick = onClick) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -470,7 +532,7 @@ internal fun SliderItem(
     var local by remember(value) { mutableFloatStateOf(value) }
     var lastPreview by remember { mutableLongStateOf(0L) }
     var editing by remember { mutableStateOf(false) }
-    GroupItem {
+    GroupItem(title = title) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 IconBadge(icon)
@@ -572,9 +634,16 @@ internal fun ButtonGroup(options: List<Pair<String, String>>, selected: String, 
 }
 
 @Composable
-internal fun ChoiceItem(icon: ImageVector, title: String, subtitle: String?, options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
+internal fun ChoiceItem(
+    icon: ImageVector,
+    title: String,
+    subtitle: String?,
+    options: List<Pair<String, String>>,
+    selected: String,
+    onSelect: (String) -> Unit
+) {
     if (filterHidden(title, subtitle)) return
-    GroupItem {
+    GroupItem(title = title) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ItemTitle(icon, title, subtitle)
             // too many options to fit in one row — two per row
@@ -720,7 +789,15 @@ internal fun StylePreview(settings: KeyboardSettings, spec: WavySpec) {
 
 /** Category tile on the main screen: an icon in an Expressive shape of its own colour. */
 @Composable
-internal fun CategoryTile(page: SettingsPage, index: Int, selected: Boolean, expressive: Boolean, subtitle: String = page.subtitle, onClick: () -> Unit) {
+internal fun CategoryTile(
+    page: SettingsPage,
+    index: Int,
+    selected: Boolean,
+    expressive: Boolean,
+    subtitle: String = page.subtitle,
+    id: String? = page.name.lowercase(),
+    onClick: () -> Unit
+) {
     val cs = MaterialTheme.colorScheme
     val (bg, fg) = when (index % 3) {
         0 -> cs.primaryContainer to cs.onPrimaryContainer
@@ -734,8 +811,48 @@ internal fun CategoryTile(page: SettingsPage, index: Int, selected: Boolean, exp
     // the selected item (two panes on a tablet) — primaryContainer and 16 dp on all corners, as in the M3 list specification
     val corner = animateDpAsState(if (pressed) 22.dp else if (selected) 16.dp else 4.dp, spring(dampingRatio = 0.6f, stiffness = 700f), label = "tileCorner")
     val tileBg = androidx.compose.animation.animateColorAsState(if (selected) cs.primaryContainer else cs.surfaceBright, label = "tileBg")
+
+    val currentTargetId = LocalTargetSettingId.current
+    val clearTarget = LocalClearTarget.current
+    val scrollState = LocalSettingsScrollState.current
+    val isTarget = currentTargetId != null && id != null && currentTargetId == id
+
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val coroutineScope = rememberCoroutineScope()
+    var isHighlighted by rememberSaveable(currentTargetId, id) { mutableStateOf(isTarget) }
+    var scrolledToTarget by remember { mutableStateOf(false) }
+    val highlightAnim = remember { Animatable(0f) }
+
+    LaunchedEffect(isHighlighted) {
+        if (isHighlighted) {
+            kotlinx.coroutines.delay(180)
+            repeat(3) {
+                highlightAnim.animateTo(0.28f, animationSpec = tween(200))
+                highlightAnim.animateTo(0f, animationSpec = tween(200))
+            }
+            isHighlighted = false
+            clearTarget()
+        }
+    }
+
+    val highlightColor = cs.primary.copy(alpha = highlightAnim.value)
+
     Row(
-        Modifier.fillMaxWidth().roundedLayer { corner.value }.drawBehind { drawRect(tileBg.value) }
+        Modifier.fillMaxWidth()
+            .bringIntoViewRequester(bringIntoViewRequester)
+            .onGloballyPositioned { coordinates ->
+                if (isHighlighted && !scrolledToTarget && scrollState != null) {
+                    scrolledToTarget = true
+                    coroutineScope.launch {
+                        val rowY = coordinates.positionInParent().y
+                        val target = (rowY - 250f).coerceIn(0f, scrollState.maxValue.toFloat())
+                        scrollState.animateScrollTo(target.roundToInt())
+                    }
+                }
+            }
+            .roundedLayer { corner.value }
+            .drawBehind { drawRect(tileBg.value) }
+            .background(highlightColor)
             .clickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically,

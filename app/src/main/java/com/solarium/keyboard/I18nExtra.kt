@@ -4,6 +4,7 @@ package com.solarium.keyboard
 // tr() looks here before the main table.
 
 internal val ES_EXTRA: Map<String, String> = hashMapOf(
+    "Action bar" to "Barra de acciones",
     "Mantén pulsado sin deslizar para escribir el primer símbolo." to "Mantén pulsado sin deslizar para escribir el primer símbolo.",
     "Colores" to "Colores",
     "Paleta de Material You y colores de las teclas" to "Paleta de Material You y colores de las teclas",

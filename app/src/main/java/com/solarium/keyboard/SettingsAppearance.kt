@@ -180,17 +180,6 @@ internal fun FontPage(settings: KeyboardSettings) {
             settings.fontStyle
         ) { f -> KeyboardPrefs.edit(context) { putString("font_style", f) } }
         SliderItem(
-            icon = Icons.Rounded.FormatBold, title = "Font weight",
-            value = settings.fontWeight.toFloat(), range = 300f..900f, steps = 5,
-            format = {
-                when (it.roundToInt() / 100 * 100) {
-                    300 -> "Light"; 400 -> "Regular"; 500 -> "Medium"; 600 -> "Semi-bold"; 700 -> "Bold"; 800 -> "Extra-bold"
-                    else -> "Black"
-                }
-            },
-            onCommit = { v -> KeyboardPrefs.edit(context) { putInt("font_weight", (v / 100f).roundToInt() * 100) } }
-        )
-        SliderItem(
             icon = Icons.Rounded.FormatSize, title = "Text size",
             value = settings.keyLabelScale, range = 0.7f..2f,
             format = { "${(it * 100).roundToInt()}%" },

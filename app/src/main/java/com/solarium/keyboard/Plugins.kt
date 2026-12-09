@@ -898,10 +898,6 @@ object PluginRepository {
     private const val PREFS = "solarium_keyboard_plugins"
     private const val DIR = "plugins"
     private const val MAX_FILE = 8 * 1024 * 1024
-    /** A built-in mod that turns the straight «"» quote into «» guillemets. */
-    private const val SMART_QUOTES_ID = "builtin.smart-quotes"
-    /** Marks the one-time disabling of the "Guillemets" mod (see reload). */
-    private const val SMART_QUOTES_OFF = "smart_quotes_off"
 
     var plugins by mutableStateOf<List<KeyboardPlugin>>(emptyList())
         private set
@@ -969,13 +965,6 @@ object PluginRepository {
             edit.putStringSet("known_builtins", known + fresh.map { it.id })
             changed = true
         }
-        // One-off migration: the "Guillemets" mod turned out to be enabled for users who never chose it, and pressing «"»
-        // typed « instead of the quote itself. We switch it off once; whoever enables it manually gets it.
-        if (!sp.getBoolean(SMART_QUOTES_OFF, false)) {
-            dis = dis + SMART_QUOTES_ID
-            edit.putBoolean(SMART_QUOTES_OFF, true)
-            changed = true
-        }
         if (changed) edit.putStringSet("disabled", dis).apply()
         disabled = dis
         plugins = list
@@ -996,7 +985,7 @@ object PluginRepository {
         IconStore.dropScripted(act.map { it.id }.toSet())
         ScriptHost.reload(context, act)
         val map = HashMap<String, String>()
-        for (p in act) for ((k, v) in p.shortcuts) map.putIfAbsent(k.lowercase(), v)
+        for (p in act) for ((k, v) in p.shortcuts) map.putIfAbsent(k, v)
         hasSymbolShortcuts = map.keys.any { k -> k.any { !it.isLetter() } }
         shortcuts = map
         val lay = HashMap<String, List<KeyRow>>()

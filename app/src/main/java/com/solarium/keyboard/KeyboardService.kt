@@ -1354,7 +1354,7 @@ class ComposeKeyboardService : InputMethodService(),
             val shown = d.trim().replace(Regex("\\s+"), " ").let { if (it.length > 18) "…" + it.takeLast(17) else it }
             kb.suggestions = listOf(
                 SuggestionChipModel.EMPTY,
-                SuggestionChipModel("◀ $shown", RESTORE_DELETED, isPrimary = true),
+                SuggestionChipModel("< $shown", RESTORE_DELETED, isPrimary = true),
                 SuggestionChipModel.EMPTY
             )
             return
@@ -1586,7 +1586,7 @@ class ComposeKeyboardService : InputMethodService(),
             icCommit(ic, "$composing ")
         }
         glideWord = false
-        if (ch != null && settings.autoPair && tryAutoPair(ic, ch)) return
+        if (ch != null && (ch == '"' || settings.autoPair) && tryAutoPair(ic, ch)) return
         // "--" → "—" (not in passwords, addresses and email: there two hyphens are two hyphens)
         if (ch == '-' && flags.suggestions && settings.dashMerge && mergeDash(ic)) return
         if (flags.directTyping || (!flags.suggestions && (comp == Composer.NONE || Cjk.isCjk(comp)))) {
@@ -1753,19 +1753,151 @@ class ComposeKeyboardService : InputMethodService(),
 
     /** "(" inserts "()" and puts the cursor inside; a closing bracket before a matching one just steps over it. */
     private fun tryAutoPair(ic: InputConnection, ch: Char): Boolean {
-        if (ch == '"' || ch == '\'') {
-            val before = ic.getTextBeforeCursor(1, 0)?.toString()
+        if (ch == '"') {
             val after = ic.getTextAfterCursor(1, 0)?.toString()
-            if (ch == '\'') {
-                val prev = before?.lastOrNull()
-                if (prev != null && prev.isLetterOrDigit()) {
-                    icCommit(ic, "’")
+            val close = '”'
+            if (after == close.toString()) {
+                ic.beginBatchEdit()
+                try {
+                    val pos = expSelStart
+                    if (pos >= 0) {
+                        ic.setSelection(pos + 1, pos + 1)
+                        expect(pos + 1)
+                    } else {
+                        sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
+                        expectUnknown()
+                    }
+                    lastTypedChar = ch
+                    schedulePredictions()
+                } finally {
+                    ic.endBatchEdit()
+                }
+                return true
+            }
+            val open = '“'
+            val word = composing
+            if (word.isNotEmpty()) {
+                learn(lastCommittedWord, word)
+                lastCommittedWord = word
+            }
+            ic.beginBatchEdit()
+            try {
+                icCommit(ic, "$word$open$close")
+                val pos = expSelStart
+                if (pos > 0) {
+                    ic.setSelection(pos - 1, pos - 1)
+                    expect(pos - 1)
+                } else {
+                    sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
+                    expectUnknown()
+                }
+                undo = null
+                autoSpace = false
+                schedulePredictions()
+            } finally {
+                ic.endBatchEdit()
+            }
+            return true
+        }
+
+        if (ch == '\'') {
+            val beforeChar = composing.lastOrNull() ?: runCatching { ic.getTextBeforeCursor(1, 0)?.lastOrNull() }.getOrNull()
+            if (beforeChar != null && beforeChar.isLetterOrDigit()) {
+                ic.beginBatchEdit()
+                try {
+                    val word = composing
+                    if (word.isNotEmpty()) {
+                        composing = ""
+                        composingStart = -1
+                        icCommit(ic, "$word’")
+                    } else {
+                        icCommit(ic, "’")
+                    }
+                    undo = null
+                    autoSpace = false
+                    schedulePredictions()
+                } finally {
+                    ic.endBatchEdit()
+                }
+                return true
+            }
+            if (settings.autoPair) {
+                val after = ic.getTextAfterCursor(1, 0)?.toString()
+                val close = '’'
+                if (after == close.toString()) {
+                    ic.beginBatchEdit()
+                    try {
+                        val pos = expSelStart
+                        if (pos >= 0) {
+                            ic.setSelection(pos + 1, pos + 1)
+                            expect(pos + 1)
+                        } else {
+                            sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
+                            expectUnknown()
+                        }
+                        lastTypedChar = ch
+                        schedulePredictions()
+                    } finally {
+                        ic.endBatchEdit()
+                    }
                     return true
                 }
+                val open = '‘'
+                val word = composing
+                if (word.isNotEmpty()) {
+                    learn(lastCommittedWord, word)
+                    lastCommittedWord = word
+                }
+                ic.beginBatchEdit()
+                try {
+                    icCommit(ic, "$word$open$close")
+                    val pos = expSelStart
+                    if (pos > 0) {
+                        ic.setSelection(pos - 1, pos - 1)
+                        expect(pos - 1)
+                    } else {
+                        sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
+                        expectUnknown()
+                    }
+                    undo = null
+                    autoSpace = false
+                    schedulePredictions()
+                } finally {
+                    ic.endBatchEdit()
+                }
+                return true
             }
-            val open = if (ch == '"') '“' else '‘'
-            val close = if (ch == '"') '”' else '’'
-            if (after == close.toString()) {
+        }
+
+        val close = PAIRS[ch]
+        if (close != null) {
+            val word = composing
+            if (word.isNotEmpty()) {
+                learn(lastCommittedWord, word)
+                lastCommittedWord = word
+            }
+            ic.beginBatchEdit()
+            try {
+                icCommit(ic, "$word$ch$close")
+                val pos = expSelStart
+                if (pos > 0) {
+                    ic.setSelection(pos - 1, pos - 1)
+                    expect(pos - 1)
+                } else {
+                    sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
+                    expectUnknown()
+                }
+                undo = null
+                autoSpace = false
+                schedulePredictions()
+            } finally {
+                ic.endBatchEdit()
+            }
+            return true
+        }
+        if ((ch in PAIRS.values || ch in setOf('”', '’')) && composing.isEmpty() && ic.getTextAfterCursor(1, 0)?.toString() == ch.toString()) {
+            ic.beginBatchEdit()
+            try {
                 val pos = expSelStart
                 if (pos >= 0) {
                     ic.setSelection(pos + 1, pos + 1)
@@ -1776,60 +1908,9 @@ class ComposeKeyboardService : InputMethodService(),
                 }
                 lastTypedChar = ch
                 schedulePredictions()
-                return true
+            } finally {
+                ic.endBatchEdit()
             }
-            val word = composing
-            if (word.isNotEmpty()) {
-                learn(lastCommittedWord, word)
-                lastCommittedWord = word
-            }
-            icCommit(ic, "$word$open$close")
-            val pos = expSelStart
-            if (pos > 0) {
-                ic.setSelection(pos - 1, pos - 1)
-                expect(pos - 1)
-            } else {
-                sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
-                expectUnknown()
-            }
-            undo = null
-            autoSpace = false
-            schedulePredictions()
-            return true
-        }
-
-        val close = PAIRS[ch]
-        if (close != null) {
-            val word = composing
-            if (word.isNotEmpty()) {
-                learn(lastCommittedWord, word)
-                lastCommittedWord = word
-            }
-            icCommit(ic, "$word$ch$close")
-            val pos = expSelStart
-            if (pos > 0) {
-                ic.setSelection(pos - 1, pos - 1)
-                expect(pos - 1)
-            } else {
-                sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
-                expectUnknown()
-            }
-            undo = null
-            autoSpace = false
-            schedulePredictions()
-            return true
-        }
-        if ((ch in PAIRS.values || ch in setOf('”', '’')) && composing.isEmpty() && ic.getTextAfterCursor(1, 0)?.toString() == ch.toString()) {
-            val pos = expSelStart
-            if (pos >= 0) {
-                ic.setSelection(pos + 1, pos + 1)
-                expect(pos + 1)
-            } else {
-                sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
-                expectUnknown()
-            }
-            lastTypedChar = ch
-            schedulePredictions()
             return true
         }
         return false
@@ -1919,18 +2000,18 @@ class ComposeKeyboardService : InputMethodService(),
     private fun tryExpandShortcut(ic: InputConnection): Boolean {
         val pluginMap = PluginRepository.shortcuts
         val myMap = WordPredictorEngine.myShortcuts
-        if ((pluginMap.isEmpty() && myMap.isEmpty()) || flags.isPassword) return false
+        val personalMap = WordPredictorEngine.personalShortcuts
+        if ((pluginMap.isEmpty() && myMap.isEmpty() && personalMap.isEmpty()) || flags.isPassword) return false
         var token: String? = composing.takeIf {
-            it.isNotEmpty() && (pluginMap.containsKey(it) || pluginMap.containsKey(it.lowercase()) || myMap.containsKey(it) || myMap.containsKey(it.lowercase()))
+            it.isNotEmpty() && (pluginMap.containsKey(it) || myMap.containsKey(it) || personalMap.containsKey(it))
         }
         if (token == null && PluginRepository.hasSymbolShortcuts && tokenHasSymbol) {
             val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
-            token = Regex("\\S+$").find(before)?.value?.takeIf { pluginMap.containsKey(it) || pluginMap.containsKey(it.lowercase()) }
+            token = Regex("\\S+$").find(before)?.value?.takeIf { pluginMap.containsKey(it) || myMap.containsKey(it) || personalMap.containsKey(it) }
         }
         val t = token ?: return false
         val text = pluginMap[t]?.let { PluginTemplates.expand(it, clipboard = firstTextClip()) }
-            ?: pluginMap[t.lowercase()]?.let { PluginTemplates.expand(it, clipboard = firstTextClip()) }
-            ?: myMap[t] ?: myMap[t.lowercase()] ?: return false
+            ?: myMap[t] ?: personalMap[t] ?: return false
         ic.beginBatchEdit()
         if (composing.isNotEmpty()) {
             ic.finishComposingText()

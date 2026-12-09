@@ -214,6 +214,8 @@ class KeyboardState {
     var autoShift by mutableStateOf(false)
     /** Temporary key height while the in-keyboard resizer is being dragged. */
     var liveKeyHeightDp by mutableStateOf<Float?>(null)
+    /** Measured height of main keyboard container to hard-lock emoji search mode height. */
+    var lockedKeyboardHeightPx by mutableIntStateOf(0)
     /** Временный отступ снизу, пока тянется ручка вертикального положения в режиме размера. */
     var liveBottomOffsetDp by mutableStateOf<Float?>(null)
     /** Shows the full-width keyboard resize handle until the user toggles it off. */

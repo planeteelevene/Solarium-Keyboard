@@ -553,8 +553,8 @@ internal fun ToolbarPage(settings: KeyboardSettings) {
         ActionItem(Icons.Rounded.Extension, "Restore the default toolbar order", arranger.name,
             onClick = { PluginRepository.setToolbarLayoutOwner(context, null) })
     }
-    val shownButtons = order.filter { id -> hit("Buttons", byId[id]?.title) }
-    if (shownButtons.isNotEmpty()) SettingsSection("Buttons") {
+    val shownButtons = order.filter { id -> hit("Toolbar buttons", "Buttons", byId[id]?.title) }
+    if (shownButtons.isNotEmpty()) SettingsSection("Toolbar buttons") {
         shownButtons.forEach { id ->
             val def = byId[id] ?: return@forEach
             val visible = id !in hidden
@@ -633,49 +633,77 @@ internal fun ToolbarPage(settings: KeyboardSettings) {
         "redo" to Icons.AutoMirrored.Rounded.Redo
     )
     fun saveEditOrder(ids: List<String>) = KeyboardPrefs.edit(context) { putString("edit_bar_order", ids.joinToString(",")) }
-    val shownEdit = editOrder.filter { id -> hit("Editing bar", "Choose which editing controls appear", editLabels[id]) }
-    if (shownEdit.isNotEmpty()) SettingsSection("Editing bar") {
-        Text("Choose which editing controls appear. Press and hold the drag handle, then move an item to any position.", Modifier.padding(horizontal = 16.dp))
-        shownEdit.forEach { id ->
-            key(id) {
-                GroupItem {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(editIcons.getValue(id), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(editLabels.getValue(id), Modifier.weight(1f))
-                        IconButton(
-                            onClick = {},
-                            modifier = Modifier.size(48.dp).pointerInput(id) {
-                                var distance = 0f
-                                val threshold = with(density) { 54.dp.toPx() }
-                                detectDragGesturesAfterLongPress(
-                                    onDrag = { change, delta ->
-                                        change.consume()
-                                        distance += delta.y
-                                        var nextOrder = latestEditOrder
-                                        while (distance >= threshold || distance <= -threshold) {
-                                            val from = nextOrder.indexOf(id)
-                                            val to = (from + if (distance > 0) 1 else -1).coerceIn(0, nextOrder.lastIndex)
-                                            if (from == to) break
-                                            nextOrder = nextOrder.toMutableList().also { java.util.Collections.swap(it, from, to) }
-                                            distance += if (distance > 0) -threshold else threshold
-                                        }
-                                        if (nextOrder != latestEditOrder) editOrder = nextOrder
-                                    },
-                                    onDragEnd = { saveEditOrder(editOrder) },
-                                    onDragCancel = { saveEditOrder(editOrder) }
+    val shownEdit = editOrder.filter { id -> hit("Action bar", "Editing bar", "Choose which editing controls appear", editLabels[id]) }
+    if (shownEdit.isNotEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                tr("Action bar"),
+                modifier = Modifier.padding(start = 16.dp),
+                style = MaterialTheme.typography.titleSmall.copy(letterSpacing = 0.15.sp),
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                tr("Choose which editing controls appear. Press and hold the drag handle, then move an item to any position."),
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            SettingsSection(title = null) {
+                shownEdit.forEach { id ->
+                    val visible = id !in editHidden
+                    key(id) {
+                        GroupItem {
+                            Row(
+                                Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    Modifier.size(40.dp).clip(CircleShape).background(if (visible) cs.secondaryContainer else cs.surfaceContainerHighest),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    val tint = if (visible) cs.onSecondaryContainer else cs.outline
+                                    Icon(editIcons.getValue(id), null, tint = tint, modifier = Modifier.size(20.dp))
+                                }
+                                Text(
+                                    tr(editLabels.getValue(id)), Modifier.weight(1f),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (visible) cs.onSurface else cs.onSurfaceVariant,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
+                                IconButton(
+                                    onClick = {},
+                                    modifier = Modifier.size(48.dp).pointerInput(id) {
+                                        var distance = 0f
+                                        val threshold = with(density) { 54.dp.toPx() }
+                                        detectDragGesturesAfterLongPress(
+                                            onDrag = { change, delta ->
+                                                change.consume()
+                                                distance += delta.y
+                                                var nextOrder = latestEditOrder
+                                                while (distance >= threshold || distance <= -threshold) {
+                                                    val from = nextOrder.indexOf(id)
+                                                    val to = (from + if (distance > 0) 1 else -1).coerceIn(0, nextOrder.lastIndex)
+                                                    if (from == to) break
+                                                    nextOrder = nextOrder.toMutableList().also { java.util.Collections.swap(it, from, to) }
+                                                    distance += if (distance > 0) -threshold else threshold
+                                                }
+                                                if (nextOrder != latestEditOrder) editOrder = nextOrder
+                                            },
+                                            onDragEnd = { saveEditOrder(editOrder) },
+                                            onDragCancel = { saveEditOrder(editOrder) }
+                                        )
+                                    }
+                                ) { Icon(Icons.Rounded.DragIndicator, "Press and hold to drag") }
+                                Switch(checked = visible, onCheckedChange = { on ->
+                                    KeyboardPrefs.edit(context) {
+                                        val next = if (on) editHidden - id else editHidden + id
+                                        putString("edit_bar_hidden", next.joinToString(","))
+                                    }
+                                })
                             }
-                        ) { Icon(Icons.Rounded.DragIndicator, "Press and hold to drag") }
-                        Switch(checked = id !in editHidden, onCheckedChange = { visible ->
-                            KeyboardPrefs.edit(context) {
-                                val next = if (visible) editHidden - id else editHidden + id
-                                putString("edit_bar_hidden", next.joinToString(","))
-                            }
-                        })
+                        }
                     }
                 }
             }

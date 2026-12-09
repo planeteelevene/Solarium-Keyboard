@@ -270,138 +270,6 @@ internal fun TypingPage(settings: KeyboardSettings, part: SettingsPage) {
             }
         }
     }
-    if (part == SettingsPage.TYPING) SettingsSection("AI text correction") {
-        InfoCard(
-            Icons.Rounded.AutoFixHigh,
-            "The AI button on the toolbar opens the AI panel: fix, business or friendly tone, shorter, more expressive, emojis, " +
-                "expand, keep writing and your own instruction. It works on the selected text, or on everything in the field if nothing is selected. " +
-                "Every service can fix text; the rest need an AI key. Cloud services receive the text being processed."
-        )
-        val providers = AiProvider.entries.filter { it != AiProvider.CUSTOM }.map { it.id to it.title } +
-            settings.aiCustom.map { "CUSTOM:${it.id}" to it.title }
-        val nanoText = when (nanoStatus) {
-            -1 -> "checking…"
-            FEATURE_AVAILABLE -> "ready"
-            FEATURE_DOWNLOADABLE, FEATURE_DOWNLOADING -> "downloads on the first fix"
-            else -> "not supported on this phone"
-        }
-        ChoiceItem(
-            Icons.Rounded.AutoFixHigh, "Fix provider",
-            when (AiProvider.from(settings.aiProvider)) {
-                AiProvider.AUTO -> tr("On the phone first, then a service with a key, then LanguageTool")
-                AiProvider.NANO -> tr("Gemini Nano on the phone: offline, English and 6 more languages (no Russian) — {0}", tr(nanoText))
-                AiProvider.GEMINI -> tr("Google Gemini — free key in Google AI Studio")
-                AiProvider.CLAUDE -> tr("Claude by Anthropic — paid key")
-                AiProvider.OPENAI -> tr("OpenAI — paid key")
-                AiProvider.GROQ -> tr("Groq — fast, has a free key")
-                AiProvider.OPENROUTER -> tr("OpenRouter — one account for hundreds of models, some are free")
-                AiProvider.LANGUAGETOOL -> tr("Free check without a key (not AI)")
-                AiProvider.CUSTOM -> AiKeys.of(settings).selectedCustom?.let { tr("Custom service: {0}", it.base().substringAfter("://")) }
-                    ?: tr("The custom service was removed — pick another one")
-            },
-            providers, settings.aiProvider
-        ) { v -> KeyboardPrefs.edit(context) { putString("ai_provider", v) } }
-        CustomAiItems(settings)
-        ActionItem(
-            Icons.Rounded.Key, "Gemini key",
-            if (settings.geminiKey.isBlank()) "Free: aistudio.google.com → Get API key" else "Set",
-            onClick = { keyDialog = "gemini_key" }
-        )
-        ActionItem(
-            Icons.Rounded.Key, "Claude API key",
-            if (settings.anthropicKey.isBlank()) "console.anthropic.com" else "Set",
-            onClick = { keyDialog = "anthropic_key" }
-        )
-        ActionItem(
-            Icons.Rounded.Key, "OpenAI key",
-            if (settings.openaiKey.isBlank()) "platform.openai.com" else "Set",
-            onClick = { keyDialog = "openai_key" }
-        )
-        ActionItem(
-            Icons.Rounded.Key, "Groq key",
-            if (settings.groqKey.isBlank()) "Free: console.groq.com" else "Set",
-            onClick = { keyDialog = "groq_key" }
-        )
-        ActionItem(
-            Icons.Rounded.Key, "OpenRouter key",
-            if (settings.openrouterKey.isBlank()) "openrouter.ai/keys — some models are free" else "Set",
-            onClick = { keyDialog = "openrouter_key" }
-        )
-        ActionItem(
-            Icons.Rounded.Tune, "Gemini model", settings.geminiModel.ifBlank { tr("Default: {0}", AiFix.GEMINI_MODEL) },
-            onClick = { modelDialog = "gemini_model" }
-        )
-        ActionItem(
-            Icons.Rounded.Tune, "Claude model", settings.claudeModel.ifBlank { tr("Default: {0}", AiFix.CLAUDE_MODEL) },
-            onClick = { modelDialog = "anthropic_model" }
-        )
-        ActionItem(
-            Icons.Rounded.Tune, "OpenAI model", settings.openaiModel.ifBlank { tr("Default: {0}", AiFix.OPENAI_MODEL) },
-            onClick = { modelDialog = "openai_model" }
-        )
-        ActionItem(
-            Icons.Rounded.Tune, "Groq model", settings.groqModel.ifBlank { tr("Default: {0}", AiFix.GROQ_MODEL) },
-            onClick = { modelDialog = "groq_model" }
-        )
-        ActionItem(
-            Icons.Rounded.Tune, "OpenRouter model", settings.openrouterModel.ifBlank { tr("Default: {0}", AiFix.OPENROUTER_MODEL) },
-            onClick = { modelDialog = "openrouter_model" }
-        )
-        ActionItem(
-            Icons.Rounded.NetworkCheck, "Test connection",
-            if (testing) tr("Checking…") else tr("Sends a test phrase to the selected service and shows the reply or the error"),
-            onClick = {
-                if (testing) return@ActionItem
-                testing = true
-                val keys = AiKeys.of(settings)
-                // the selected service; for Auto and On the phone — the first one with a key
-                val p = AiFix.llmOrder(keys).firstOrNull()
-                if (p == null) {
-                    testing = false
-                    Toast.makeText(context, tr("Paste a key first"), Toast.LENGTH_LONG).show()
-                } else aiScope.launch {
-                    val r = AiFix.test(context, keys, p)
-                    testing = false
-                    Toast.makeText(
-                        context,
-                        r.fold({ "${p.title}: $it" }, { "${tr("Error: {0}", it.message ?: "")} · ${p.title}" }),
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }
-        )
-        ToggleItem(
-            Icons.Rounded.AutoFixHigh, "Clean dictation (AI)",
-            "Like Rambler on Pixel: filler words ('um'), repetitions and slips are removed from voice input and punctuation is added. Needs an AI key",
-            settings.aiVoiceCleanup
-        ) { KeyboardPrefs.edit(context) { putBoolean("ai_voice_cleanup", it) } }
-    }
-    keyDialog?.let { k ->
-        val (title, current, hint) = when (k) {
-            "gemini_key" -> Triple("Gemini key", settings.geminiKey, "The key from aistudio.google.com")
-            "openai_key" -> Triple("OpenAI key", settings.openaiKey, "The key from platform.openai.com")
-            "groq_key" -> Triple("Groq key", settings.groqKey, "The key from console.groq.com")
-            "openrouter_key" -> Triple("OpenRouter key", settings.openrouterKey, "The key from openrouter.ai/keys")
-            else -> Triple("Claude API key", settings.anthropicKey, "The key from console.anthropic.com")
-        }
-        TextInputDialog(title, current, hint, onDismiss = { keyDialog = null }) { v ->
-            KeyboardPrefs.edit(context) { putString(k, SecretBox.encrypt(v.trim())) }
-            keyDialog = null
-        }
-    }
-    modelDialog?.let { k ->
-        val (title, current) = when (k) {
-            "gemini_model" -> "Gemini model" to settings.geminiModel
-            "openai_model" -> "OpenAI model" to settings.openaiModel
-            "groq_model" -> "Groq model" to settings.groqModel
-            "openrouter_model" -> "OpenRouter model" to settings.openrouterModel
-            else -> "Claude model" to settings.claudeModel
-        }
-        TextInputDialog(title, current, "Leave empty for the default model", onDismiss = { modelDialog = null }) { v ->
-            KeyboardPrefs.edit(context) { putString(k, v.trim()) }
-            modelDialog = null
-        }
-    }
     if (part == SettingsPage.TYPING) SettingsSection("Corrections") {
         ToggleItem(
             Icons.Rounded.Spellcheck, "Auto-correction",
@@ -688,3 +556,147 @@ internal fun FeedbackPage(settings: KeyboardSettings) {
 }
 
 // ----------------------------------------------------------------------- plugins
+@Composable
+internal fun AiAgentsPage(settings: KeyboardSettings) {
+    val context = LocalContext.current
+    var nanoStatus by remember { mutableStateOf<Int?>(-1) }
+    LaunchedEffect(Unit) {
+        nanoStatus = AiFix.nanoStatus(context, "en")
+    }
+    var keyDialog by remember { mutableStateOf<String?>(null) }
+    var modelDialog by remember { mutableStateOf<String?>(null) }
+    var testing by remember { mutableStateOf(false) }
+    val aiScope = rememberCoroutineScope()
+
+    SettingsSection("AI agents") {
+        InfoCard(
+            Icons.Rounded.AutoFixHigh,
+            "The AI button on the toolbar opens the AI panel: fix, business or friendly tone, shorter, more expressive, emojis, " +
+                "expand, keep writing and your own instruction. It works on the selected text, or on everything in the field if nothing is selected. " +
+                "Every service can fix text; the rest need an AI key. Cloud services receive the text being processed."
+        )
+        val providers = AiProvider.entries.filter { it != AiProvider.CUSTOM }.map { it.id to it.title } +
+            settings.aiCustom.map { "CUSTOM:${it.id}" to it.title }
+        val nanoText = when (nanoStatus) {
+            -1 -> "checking…"
+            FEATURE_AVAILABLE -> "ready"
+            FEATURE_DOWNLOADABLE, FEATURE_DOWNLOADING -> "downloads on the first fix"
+            else -> "not supported on this phone"
+        }
+        ChoiceItem(
+            Icons.Rounded.AutoFixHigh, "Fix provider",
+            when (AiProvider.from(settings.aiProvider)) {
+                AiProvider.AUTO -> tr("On the phone first, then a service with a key, then LanguageTool")
+                AiProvider.NANO -> tr("Gemini Nano on the phone: offline, English and 6 more languages (no Russian) — {0}", tr(nanoText))
+                AiProvider.GEMINI -> tr("Google Gemini — free key in Google AI Studio")
+                AiProvider.CLAUDE -> tr("Claude by Anthropic — paid key")
+                AiProvider.OPENAI -> tr("OpenAI — paid key")
+                AiProvider.GROQ -> tr("Groq — fast, has a free key")
+                AiProvider.OPENROUTER -> tr("OpenRouter — one account for hundreds of models, some are free")
+                AiProvider.LANGUAGETOOL -> tr("Free check without a key (not AI)")
+                AiProvider.CUSTOM -> AiKeys.of(settings).selectedCustom?.let { tr("Custom service: {0}", it.base().substringAfter("://")) }
+                    ?: tr("The custom service was removed — pick another one")
+            },
+            providers, settings.aiProvider
+        ) { v -> KeyboardPrefs.edit(context) { putString("ai_provider", v) } }
+        CustomAiItems(settings)
+        ActionItem(
+            Icons.Rounded.Key, "Gemini key",
+            if (settings.geminiKey.isBlank()) "Free: aistudio.google.com → Get API key" else "Set",
+            onClick = { keyDialog = "gemini_key" }
+        )
+        ActionItem(
+            Icons.Rounded.Key, "Claude API key",
+            if (settings.anthropicKey.isBlank()) "console.anthropic.com" else "Set",
+            onClick = { keyDialog = "anthropic_key" }
+        )
+        ActionItem(
+            Icons.Rounded.Key, "OpenAI key",
+            if (settings.openaiKey.isBlank()) "platform.openai.com" else "Set",
+            onClick = { keyDialog = "openai_key" }
+        )
+        ActionItem(
+            Icons.Rounded.Key, "Groq key",
+            if (settings.groqKey.isBlank()) "Free: console.groq.com" else "Set",
+            onClick = { keyDialog = "groq_key" }
+        )
+        ActionItem(
+            Icons.Rounded.Key, "OpenRouter key",
+            if (settings.openrouterKey.isBlank()) "openrouter.ai/keys — some models are free" else "Set",
+            onClick = { keyDialog = "openrouter_key" }
+        )
+        ActionItem(
+            Icons.Rounded.Tune, "Gemini model", settings.geminiModel.ifBlank { tr("Default: {0}", AiFix.GEMINI_MODEL) },
+            onClick = { modelDialog = "gemini_model" }
+        )
+        ActionItem(
+            Icons.Rounded.Tune, "Claude model", settings.claudeModel.ifBlank { tr("Default: {0}", AiFix.CLAUDE_MODEL) },
+            onClick = { modelDialog = "anthropic_model" }
+        )
+        ActionItem(
+            Icons.Rounded.Tune, "OpenAI model", settings.openaiModel.ifBlank { tr("Default: {0}", AiFix.OPENAI_MODEL) },
+            onClick = { modelDialog = "openai_model" }
+        )
+        ActionItem(
+            Icons.Rounded.Tune, "Groq model", settings.groqModel.ifBlank { tr("Default: {0}", AiFix.GROQ_MODEL) },
+            onClick = { modelDialog = "groq_model" }
+        )
+        ActionItem(
+            Icons.Rounded.Tune, "OpenRouter model", settings.openrouterModel.ifBlank { tr("Default: {0}", AiFix.OPENROUTER_MODEL) },
+            onClick = { modelDialog = "openrouter_model" }
+        )
+        ActionItem(
+            Icons.Rounded.NetworkCheck, "Test connection",
+            if (testing) tr("Checking…") else tr("Sends a test phrase to the selected service and shows the reply or the error"),
+            onClick = {
+                if (testing) return@ActionItem
+                testing = true
+                val keys = AiKeys.of(settings)
+                val p = AiFix.llmOrder(keys).firstOrNull()
+                if (p == null) {
+                    testing = false
+                    Toast.makeText(context, tr("Paste a key first"), Toast.LENGTH_LONG).show()
+                } else aiScope.launch {
+                    val r = AiFix.test(context, keys, p)
+                    testing = false
+                    Toast.makeText(
+                        context,
+                        r.fold({ "${p.title}: $it" }, { "${tr("Error: {0}", it.message ?: "")} · ${p.title}" }),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        )
+        ToggleItem(
+            Icons.Rounded.AutoFixHigh, "Clean dictation (AI)",
+            "Like Rambler on Pixel: filler words ('um'), repetitions and slips are removed from voice input and punctuation is added. Needs an AI key",
+            settings.aiVoiceCleanup
+        ) { KeyboardPrefs.edit(context) { putBoolean("ai_voice_cleanup", it) } }
+    }
+    keyDialog?.let { k ->
+        val (title, current, hint) = when (k) {
+            "gemini_key" -> Triple("Gemini key", settings.geminiKey, "The key from aistudio.google.com")
+            "openai_key" -> Triple("OpenAI key", settings.openaiKey, "The key from platform.openai.com")
+            "groq_key" -> Triple("Groq key", settings.groqKey, "The key from console.groq.com")
+            "openrouter_key" -> Triple("OpenRouter key", settings.openrouterKey, "The key from openrouter.ai/keys")
+            else -> Triple("Claude API key", settings.anthropicKey, "The key from console.anthropic.com")
+        }
+        TextInputDialog(title, current, hint, onDismiss = { keyDialog = null }) { v ->
+            KeyboardPrefs.edit(context) { putString(k, SecretBox.encrypt(v.trim())) }
+            keyDialog = null
+        }
+    }
+    modelDialog?.let { k ->
+        val (title, current) = when (k) {
+            "gemini_model" -> "Gemini model" to settings.geminiModel
+            "openai_model" -> "OpenAI model" to settings.openaiModel
+            "groq_model" -> "Groq model" to settings.groqModel
+            "openrouter_model" -> "OpenRouter model" to settings.openrouterModel
+            else -> "Claude model" to settings.claudeModel
+        }
+        TextInputDialog(title, current, "Leave empty for the default model", onDismiss = { modelDialog = null }) { v ->
+            KeyboardPrefs.edit(context) { putString(k, v.trim()) }
+            modelDialog = null
+        }
+    }
+}
