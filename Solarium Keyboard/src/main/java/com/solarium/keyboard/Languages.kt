@@ -1,12 +1,18 @@
 package com.solarium.keyboard
 
 import android.content.Context
+import android.content.SharedPreferences
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 
@@ -58,10 +64,13 @@ class KeyboardLanguage(
     override fun hashCode(): Int = id.hashCode()
     override fun toString(): String = id
 
+    /** Dynamic spacebar & dictionary label derived from this language's locale (e.g. "English (UK)" for en-GB). */
+    fun activeDisplayLabel(): String = Languages.formatLocaleLabel(locale, spaceLabel.ifBlank { title })
+
     /** Display name for settings in the interface language: the system name in English, otherwise the title. */
     fun displayTitle(): String {
         if (!I18n.isEnglish) return title
-        val name = runCatching { java.util.Locale.forLanguageTag(locale).getDisplayName(java.util.Locale.ENGLISH) }.getOrNull()
+        val name = runCatching { Locale.forLanguageTag(locale).getDisplayName(Locale.ENGLISH) }.getOrNull()
         return when (composer) {
             Composer.PINYIN -> "Chinese ${if (id == "zh-tw") "Traditional " else ""}(Pinyin)"
             Composer.KANA -> "Japanese (Romaji → Kana)"
@@ -92,6 +101,58 @@ class KeyboardLanguage(
 }
 
 object Languages {
+    internal const val LAST_LANGUAGE_KEY = "last_language"
+
+    /** Bumped whenever the active keyboard language changes so Compose views recompose immediately. */
+    var activeVersion by mutableStateOf(0)
+        private set
+
+    /**
+     * Format a BCP-47 locale tag dynamically for spacebar and dictionary headers
+     * (e.g. "en-GB" -> "English (UK)", "en-US" -> "English (US)").
+     */
+    internal fun formatLocaleLabel(localeTag: String, fallback: String = ""): String {
+        val tag = localeTag.trim().replace('_', '-')
+        if (tag.isEmpty()) return fallback
+        val loc = Locale.forLanguageTag(tag)
+        val langName = loc.getDisplayLanguage(loc)
+            .takeIf { it.isNotBlank() && !it.equals(loc.language, ignoreCase = true) }
+            ?.replaceFirstChar { if (it.isLowerCase()) it.titlecase(loc) else it.toString() }
+            ?: return fallback.ifBlank { tag }
+        val country = loc.country.uppercase(Locale.ROOT)
+        if (loc.language.equals("en", ignoreCase = true)) {
+            if (country.isEmpty()) return langName
+            val regionLabel = when (country) {
+                "GB" -> "UK"
+                else -> country
+            }
+            return "$langName ($regionLabel)"
+        }
+        if (fallback.isNotBlank()) return fallback
+        val display = loc.getDisplayName(loc)
+            .takeIf { it.isNotBlank() && !it.equals(tag, ignoreCase = true) }
+            ?.replaceFirstChar { if (it.isLowerCase()) it.titlecase(loc) else it.toString() }
+        return display ?: if (country.isNotEmpty()) "$langName ($country)" else langName
+    }
+
+    /** Currently active keyboard language from enabled languages and persisted last_language. */
+    fun active(context: Context, settings: KeyboardSettings): KeyboardLanguage {
+        val enabled = enabled(settings)
+        val lastId = context.getSharedPreferences(WordPredictorEngine.DATA_PREFS, Context.MODE_PRIVATE)
+            .getString(LAST_LANGUAGE_KEY, null)
+        return lastId?.let { id -> enabled.firstOrNull { it.id.equals(id, ignoreCase = true) } }
+            ?: enabled.first()
+    }
+
+    /** Persist the active keyboard language and notify observers. */
+    fun setActive(context: Context, langId: String) {
+        val prefs = context.getSharedPreferences(WordPredictorEngine.DATA_PREFS, Context.MODE_PRIVATE)
+        if (prefs.getString(LAST_LANGUAGE_KEY, null) != langId) {
+            prefs.edit().putString(LAST_LANGUAGE_KEY, langId).apply()
+        }
+        activeVersion++
+    }
+
     /** "qwerty" → per character; "ض ص لا" (with spaces) → per word. */
     private fun r(s: String): List<String> =
         if (' ' in s) s.split(' ').filter { it.isNotEmpty() }
@@ -698,7 +759,7 @@ object Languages {
         )
     }
 
-    /** Long-press variants: the primary one (the digit in the top row or the first accented letter) is placed in the middle. */
+    /** Long-press variants: strictly secondary symbols (never auto-including the key's primary symbol). */
     fun variantsFor(lang: KeyboardLanguage, key: String, digit: String?): List<String>? {
         val acc = lang.accents[key].orEmpty()
         val shifted = lang.shiftMap[key]
@@ -707,24 +768,26 @@ object Languages {
         when {
             digit != null -> {
                 primary = digit
-                others += key
                 if (shifted != null && !lang.hasCase) others += shifted
                 others += acc
             }
             acc.isNotEmpty() -> {
                 primary = acc.first()
-                others += key
                 others += acc.drop(1)
             }
             shifted != null && !lang.hasCase -> {
                 primary = shifted
-                others += key
             }
             else -> return null
         }
-        val list = others.distinct().filter { it != primary }.take(8).toMutableList()
-        list.add(min((list.size + 1) / 2, list.size), primary)
-        return list
+        val list = others.distinct()
+            .filter { it != primary && !it.equals(key, ignoreCase = true) }
+            .take(8)
+            .toMutableList()
+        if (!primary.equals(key, ignoreCase = true)) {
+            list.add(min((list.size + 1) / 2, list.size), primary)
+        }
+        return list.ifEmpty { null }
     }
 
     internal const val ZERO_WIDTH_NON_JOINER = '\u200C'
@@ -937,5 +1000,29 @@ object Telex {
             cluster >= 3 -> begin + 1
             else -> begin
         }
+    }
+}
+
+/**
+ * Reactively observes the currently active keyboard language/subtype across both the IME
+ * and Settings screens, updating immediately whenever enabled languages or last_language change.
+ */
+@Composable
+internal fun rememberActiveLanguage(settings: KeyboardSettings): KeyboardLanguage {
+    val context = LocalContext.current
+    val prefs = remember(context) {
+        context.getSharedPreferences(WordPredictorEngine.DATA_PREFS, Context.MODE_PRIVATE)
+    }
+    var prefTick by remember { mutableStateOf(0) }
+    DisposableEffect(prefs) {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == Languages.LAST_LANGUAGE_KEY) prefTick++
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    val version = Languages.activeVersion
+    return remember(settings.languages, settings.langLayouts, Languages.extra, version, prefTick) {
+        Languages.active(context, settings)
     }
 }

@@ -177,12 +177,8 @@
 🖐️	🖐🏻 🖐🏼 🖐🏽 🖐🏾 🖐🏿	hand with fingers splayed	раскрытая ладонь	finger | fingers | hand | raised | splayed | stop | ладонь | пальцы | раскрытая | рука | стоп
 ✋	✋🏻 ✋🏼 ✋🏽 ✋🏾 ✋🏿	raised hand	поднятая ладонь	5 | five | hand | high | raised | stop | вверх | ладонь | пальцы | поднятая | пять | рука | стоп
 🖖	🖖🏻 🖖🏼 🖖🏽 🖖🏾 🖖🏿	vulcan salute	вулканский салют	finger | hand | hands | salute | vulcan | вулканский | жест | пальцы | приветствие | рука | спок
-🫱	🫱🏻 🫱🏼 🫱🏽 🫱🏾 🫱🏿	rightwards hand	рука вправо	hand | handshake | hold | reach | right | rightward | rightwards | shake | вправо | кисть | направо | рука | рукопожатие
-🫲	🫲🏻 🫲🏼 🫲🏽 🫲🏾 🫲🏿	leftwards hand	рука влево	hand | handshake | hold | left | leftward | leftwards | reach | shake | влево | кисть | налево | рука | рукопожатие
 🫳	🫳🏻 🫳🏼 🫳🏽 🫳🏾 🫳🏿	palm down hand	рука ладонью вниз	dismiss | down | drop | dropped | hand | palm | pick | shoo | up | бросить | ладонь вниз | отпустить | рука
 🫴	🫴🏻 🫴🏼 🫴🏽 🫴🏾 🫴🏿	palm up hand	рука ладонью вверх	beckon | catch | come | hand | hold | know | lift | me | offer | palm | tell | вверх | жест | ладонь | манить | подзывать | поднимать | подойди | позвать | предложить | рука | скажи
-🫷	🫷🏻 🫷🏼 🫷🏽 🫷🏾 🫷🏿	leftwards pushing hand	рука ладонью влево	block | five | halt | hand | high | hold | leftward | leftwards | pause | push | pushing | refuse | slap | stop | wait | влево | ждать | нет | отказ | подождать | подожди | пять | стоп | толкать
-🫸	🫸🏻 🫸🏼 🫸🏽 🫸🏾 🫸🏿	rightwards pushing hand	рука ладонью вправо	block | five | halt | hand | high | hold | pause | push | pushing | refuse | rightward | rightwards | slap | stop | wait | вправо | ждать | нет | отказ | подождать | подожди | пять | стоп | толкать
 👌	👌🏻 👌🏼 👌🏽 👌🏾 👌🏿	OK hand	жест «все хорошо»	awesome | bet | dope | fleek | fosho | got | gotcha | hand | legit | ok | okay | pinch | rad | sure | sweet | three | жест | ок | окей | отлично | рука | хорошо | ясно
 🤌	🤌🏻 🤌🏼 🤌🏽 🤌🏾 🤌🏿	pinched fingers	щепоть	fingers | gesture | hand | hold | huh | interrogation | patience | pinched | relax | sarcastic | ugh | what | zip | вопрос | жест | пальцы | рега | сарказм | щепотка | щепоть
 🤏	🤏🏻 🤏🏼 🤏🏽 🤏🏾 🤏🏿	pinching hand	жест «мало»	amount | bit | fingers | hand | little | pinching | small | sort | жест | мало | небольшое количество | немного | чуть-чуть
@@ -201,8 +197,6 @@
 🫵	🫵🏻 🫵🏼 🫵🏽 🫵🏾 🫵🏿	index pointing at the viewer	указательный палец на себя	at | finger | hand | index | pointing | poke | viewer | you | жест | палец | показать | рука | ты | указательный | указывать
 👍	👍🏻 👍🏼 👍🏽 👍🏾 👍🏿	thumbs up	большой палец вверх	+1 | good | hand | like | thumb | up | yes | вверх | договорились | жест | лайк | нравится | одобрение | отлично | палец | рука | супер | хорошо
 👎	👎🏻 👎🏼 👎🏽 👎🏾 👎🏿	thumbs down	большой палец вниз	-1 | bad | dislike | down | good | hand | no | nope | thumb | thumbs | бу | вниз | недоволен | недовольна | нет | палец | плохо | порицание | рука | фу
-🫹	🫹🏻 🫹🏼 🫹🏽 🫹🏾 🫹🏿	leftwards thumb sign	большой палец влево		-1
-🫺	🫺🏻 🫺🏼 🫺🏽 🫺🏾 🫺🏿	rightwards thumb sign	большой палец вправо		-1
 ✊	✊🏻 ✊🏼 ✊🏽 ✊🏾 ✊🏿	raised fist	поднятый кулак	clenched | fist | hand | punch | raised | solidarity | кулак | пальцы | поднятый кулак | рука | удар
 👊	👊🏻 👊🏼 👊🏽 👊🏾 👊🏿	oncoming fist	кулак	absolutely | agree | boom | bro | bruh | bump | clenched | correct | fist | hand | knuckle | oncoming | pound | punch | rock | ttyl | бокс | боксировать | бро | кулак | кулачок | опасность | рука | удар
 🤛	🤛🏻 🤛🏼 🤛🏽 🤛🏾 🤛🏿	left-facing fist	кулак влево	fist | left-facing | leftwards | влево | кулак | рука
@@ -213,7 +207,6 @@
 👐	👐🏻 👐🏼 👐🏽 👐🏾 👐🏿	open hands	ладони в стороны	hand | hands | hug | jazz | open | swerve | врозь | ладони | открытые | рука | руки
 🤲	🤲🏻 🤲🏼 🤲🏽 🤲🏾 🤲🏿	palms up together	ладони лодочкой	cupped | dua | hands | palms | pray | prayer | together | up | wish | вверх | вместе | горсть | дуа | желание | ладони | лодочкой | молитва | молиться | руки
 🤝	🤝🏻 🤝🏼 🤝🏽 🤝🏾 🤝🏿	handshake	рукопожатие	agreement | deal | hand | handshake | meeting | shake | встреча | договорились | руки | рукопожатие | согласие | соглашение
-🫱🏻‍🫲🏼	🫱🏻‍🫲🏽 🫱🏻‍🫲🏾 🫱🏻‍🫲🏿 🫱🏼‍🫲🏻 🫱🏼‍🫲🏽 🫱🏼‍🫲🏾 🫱🏼‍🫲🏿 🫱🏽‍🫲🏻 🫱🏽‍🫲🏼 🫱🏽‍🫲🏾 🫱🏽‍🫲🏿 🫱🏾‍🫲🏻 🫱🏾‍🫲🏼 🫱🏾‍🫲🏽 🫱🏾‍🫲🏿 🫱🏿‍🫲🏻 🫱🏿‍🫲🏼 🫱🏿‍🫲🏽 🫱🏿‍🫲🏾	handshake: light skin tone, medium-light skin tone	рукопожатие: очень светлый тон кожи светлый тон кожи	agreement | deal | hand | handshake | light skin tone | medium-light skin tone | meeting | shake | встреча | договорились | очень светлый тон кожи | руки | рукопожатие | светлый тон кожи | согласие | соглашение
 🙏	🙏🏻 🙏🏼 🙏🏽 🙏🏾 🙏🏿	folded hands	сложенные руки	appreciate | ask | beg | blessed | bow | cmon | five | folded | gesture | hand | high | please | pray | thanks | thx | молитва | пожалуйста | просьба | прошу | руки | сложенные | спасибо | умолять
 ✍️	✍🏻 ✍🏼 ✍🏽 ✍🏾 ✍🏿	writing hand	пишущая рука	hand | write | writing | бумага | написать | писать | письмо | пишет | пишу | пишущая | рука | ручка
 💅	💅🏻 💅🏼 💅🏽 💅🏾 💅🏿	nail polish	маникюр	bored | care | cosmetics | done | makeup | manicure | nail | polish | whatever | готово | кисть | косметика | лак | маникюр | ногти | пальцы | руки | скука | уход

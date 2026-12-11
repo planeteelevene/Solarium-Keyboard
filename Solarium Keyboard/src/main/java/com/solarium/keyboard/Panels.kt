@@ -151,8 +151,24 @@ internal val PanelShape = RoundedCornerShape(24.dp)
 
 @Composable
 internal fun PillButton(text: String, bg: Color, fg: Color, font: FontFamily, onClick: () -> Unit) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.86f else 1f,
+        animationSpec = SquishSpringSpec,
+        label = "pillSquish"
+    )
     Box(
-        modifier = Modifier.height(44.dp).clip(CircleShape).background(bg).clickable(onClick = onClick).padding(horizontal = 20.dp),
+        modifier = Modifier
+            .height(44.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(CircleShape)
+            .background(bg)
+            .clickable(interactionSource = interactionSource, indication = null, onClick = onClick)
+            .padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(text, color = fg, fontFamily = font, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, maxLines = 1)
@@ -160,16 +176,18 @@ internal fun PillButton(text: String, bg: Color, fg: Color, font: FontFamily, on
 }
 
 @Composable
-private fun SquishButton(
+internal fun SquishButton(
     modifier: Modifier = Modifier,
+    onClickLabel: String? = null,
+    enabled: Boolean = true,
     onClick: () -> Unit,
     content: @Composable () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.88f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 600f),
+        targetValue = if (isPressed) 0.86f else 1f,
+        animationSpec = SquishSpringSpec,
         label = "squishAnim"
     )
     Box(
@@ -181,6 +199,8 @@ private fun SquishButton(
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
+                enabled = enabled,
+                onClickLabel = onClickLabel,
                 onClick = onClick
             ),
         contentAlignment = Alignment.Center
@@ -207,8 +227,8 @@ internal fun RepeatingBackspace(
     val hapticSettings by rememberUpdatedState(settings)
     var isPressed by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (isPressed) 0.88f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 600f),
+        targetValue = if (isPressed) 0.86f else 1f,
+        animationSpec = SquishSpringSpec,
         label = "deleteSquish"
     )
     Box(
@@ -479,28 +499,34 @@ internal fun EmojiPanel(
 ) {
     val context = LocalContext.current
     SkinTone.load(context)
+    val compatVersion = EmojiCompatSupport.readyVersion
     val recents = state.emojiRecents
     val cats = EmojiCatalog.categories
-    var variantsOf by remember { mutableStateOf<EmojiItem?>(null) }
-    val style = settings.emojiStyle
+    var variantsOf by remember { mutableStateOf<Pair<EmojiItem, String>?>(null) }
+    val style = EmojiStyles.normalizeStyle(settings.emojiStyle)
+    val fontVersion = settings.emojiFontVersion
     val glyphSize = settings.emojiSizeDp.dp
     val cellHeight = (settings.emojiSizeDp + 14f).dp
-    val emojiFont = remember(settings.emojiFontVersion, style) {
-        if (style == EmojiStyles.SAMSUNG) FontRepository.samsungEmoji(context)
-        else FontRepository.emoji(context, settings.emojiFontVersion)
+    val emojiFont = remember(fontVersion, style) {
+        when (style) {
+            EmojiStyles.CUSTOM -> FontRepository.emoji(context, fontVersion)
+            else -> EmojiStyles.fontAssetPath(context, style)?.let { FontRepository.assetEmojiFont(context, it) }
+        }
     }
-    val imageStyle = EmojiStyles.isImageStyle(style)
-    val categorized = remember(cats, style, context) {
+    val categorized = remember(cats, style, fontVersion, compatVersion, context) {
         cats.mapNotNull { category ->
-            val emojis = category.items.filter {
-                it.system || (imageStyle && EmojiStyles.has(context, style, it.index)) || style == EmojiStyles.CUSTOM
-            }.map { it.emoji }
+            val emojis = category.items.mapNotNull { item ->
+                EmojiRenderGuard.resolveForDisplay(context, item.emoji, style, fontVersion)
+            }.distinct()
             if (emojis.isEmpty()) null else EmojiSection(category.id, category.title.uppercase(), category.icon, emojis)
         }
     }
+    val renderableRecents = remember(recents, style, fontVersion, compatVersion, context) {
+        recents.mapNotNull { EmojiRenderGuard.resolveForDisplay(context, it, style, fontVersion) }.distinct()
+    }
     val recentTitle = tr("RECENTLY USED").uppercase()
-    val sections = remember(categorized, recents, recentTitle) {
-        listOf(EmojiSection("recent", recentTitle, "🕒", recents)) + categorized
+    val sections = remember(categorized, renderableRecents, recentTitle) {
+        listOf(EmojiSection("recent", recentTitle, "🕒", renderableRecents)) + categorized
     }
     val starts = remember(sections) {
         var offset = 0
@@ -532,30 +558,65 @@ internal fun EmojiPanel(
         HapticsEngine.tick(context, hapticView, settings)
     }
 
-
-
     Column(Modifier.fillMaxSize().panelSurface(palette)) {
-        val itemWithVariants = variantsOf
-        if (itemWithVariants != null) {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp))
-                    .background(palette.accentSoft).padding(4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
-                    (listOf(itemWithVariants.emoji) + itemWithVariants.variants).forEach { e ->
-                        Box(
-                            Modifier.size(cellHeight).clip(RoundedCornerShape(14.dp)).clickable {
-                                SkinTone.choose(context, e)
-                                actions.commitEmoji(e)
-                                variantsOf = null
-                            },
-                            contentAlignment = Alignment.Center
-                        ) { EmojiGlyph(e, glyphSize, style, emojiFont) }
-                    }
+        val activeVariants = variantsOf
+        if (activeVariants != null) {
+            val (itemWithVariants, activeVariantEmoji) = activeVariants
+            if (EmojiSkinToneBuilder.isHandshake(itemWithVariants.emoji) || EmojiSkinToneBuilder.isHandshake(activeVariantEmoji)) {
+                HandshakeVariantBar(
+                    initialEmoji = activeVariantEmoji,
+                    cellHeight = cellHeight,
+                    glyphSize = glyphSize,
+                    style = style,
+                    emojiFont = emojiFont,
+                    fontVersion = fontVersion,
+                    palette = palette,
+                    onHaptic = ::hapticTap,
+                    onCommit = { chosen, updateGlobalSingleTone ->
+                        if (updateGlobalSingleTone) SkinTone.choose(context, chosen)
+                        actions.commitEmoji(chosen)
+                        variantsOf = null
+                    },
+                    onClose = { variantsOf = null }
+                )
+            } else {
+                val validVariants = remember(itemWithVariants, style, fontVersion, compatVersion) {
+                    val base = EmojiRenderGuard.resolveForDisplay(context, itemWithVariants.emoji, style, fontVersion)
+                    val tones = EmojiRenderGuard.supportedVariants(context, itemWithVariants, style, fontVersion)
+                    (listOfNotNull(base) + tones).distinct()
                 }
-                Box(Modifier.size(40.dp).clip(CircleShape).clickable { variantsOf = null }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Close, tr("Close"), tint = palette.onAccentSoft, modifier = Modifier.size(20.dp))
+                if (validVariants.size <= 1) {
+                    variantsOf = null
+                } else {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp))
+                            .background(palette.accentSoft).padding(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+                            validVariants.forEach { e ->
+                                SquishButton(
+                                    modifier = Modifier.size(cellHeight).clip(RoundedCornerShape(14.dp)),
+                                    onClick = {
+                                        hapticTap()
+                                        SkinTone.choose(context, e)
+                                        actions.commitEmoji(e)
+                                        variantsOf = null
+                                    }
+                                ) { EmojiGlyph(e, glyphSize, style, emojiFont, customFontVersion = fontVersion) }
+                            }
+                        }
+                        SquishButton(
+                            modifier = Modifier.size(40.dp).clip(CircleShape),
+                            onClickLabel = tr("Close"),
+                            onClick = {
+                                hapticTap()
+                                variantsOf = null
+                            }
+                        ) {
+                            Icon(Icons.Rounded.Close, tr("Close"), tint = palette.onAccentSoft, modifier = Modifier.size(20.dp))
+                        }
+                    }
                 }
             }
         }
@@ -566,16 +627,15 @@ internal fun EmojiPanel(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                Modifier.size(36.dp).clip(CircleShape)
-                    .background(Color.Transparent)
-                    .clickable {
-                        hapticTap()
-                        state.emojiSearchActive = true
-                        state.emojiQuery = ""
-                        actions.togglePanel(ActivePanel.KEYBOARD)
-                    },
-                contentAlignment = Alignment.Center
+            SquishButton(
+                modifier = Modifier.size(36.dp).clip(CircleShape).background(Color.Transparent),
+                onClickLabel = tr("Search emoji"),
+                onClick = {
+                    hapticTap()
+                    state.emojiSearchActive = true
+                    state.emojiQuery = ""
+                    actions.togglePanel(ActivePanel.KEYBOARD)
+                }
             ) {
                 Icon(Icons.Rounded.Search, tr("Search emoji"), tint = palette.onLetter, modifier = Modifier.size(20.dp))
             }
@@ -617,8 +677,18 @@ internal fun EmojiPanel(
                     }
                     gridItems(section.emojis, key = { "${section.id}:$it" }, contentType = { "emoji" }) { e ->
                         val item = remember(e) { EmojiCatalog.item(e) }
-                        EmojiCell(e, item, cellHeight, glyphSize, style, emojiFont, palette,
-                            onCommit = { actions.commitEmoji(it) }, onVariants = { variantsOf = it })
+                        EmojiCell(
+                            emoji = e,
+                            item = item,
+                            cellHeight = cellHeight,
+                            glyphSize = glyphSize,
+                            style = style,
+                            emojiFont = emojiFont,
+                            customFontVersion = fontVersion,
+                            palette = palette,
+                            onCommit = { actions.commitEmoji(it) },
+                            onVariants = { variantItem, displayed -> variantsOf = variantItem to displayed }
+                        )
                     }
                 }
             }
@@ -636,17 +706,10 @@ internal fun EmojiPanel(
                 Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 6.dp),
                 contentAlignment = Alignment.BottomEnd
             ) {
-                Box(
-                    Modifier.height(42.dp).clip(RoundedCornerShape(21.dp)).background(Color(0xFFE8D1A3))
-                        .clickable {
-                            hapticTap()
-                            actions.deleteBackward()
-                        }
-                        .padding(horizontal = 18.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    GlyphIcon(Glyph.BACKSPACE, Color(0xFF2B251E), 20.dp)
-                }
+                EmojiPanelBackspacePill(
+                    onHaptic = ::hapticTap,
+                    onDelete = { actions.deleteBackward() }
+                )
             }
         }
     }
@@ -661,20 +724,48 @@ private fun EmojiCell(
     glyphSize: Dp,
     style: String,
     emojiFont: FontFamily?,
+    customFontVersion: Long,
     palette: KeyPalette,
     onCommit: (String) -> Unit,
-    onVariants: (EmojiItem) -> Unit
+    onVariants: (EmojiItem, String) -> Unit
 ) {
+    val context = LocalContext.current
+    val compatVersion = EmojiCompatSupport.readyVersion
+    val tonedEmoji = SkinTone.apply(item, emoji)
+    val displayedEmoji = remember(tonedEmoji, style, customFontVersion, compatVersion) {
+        EmojiRenderGuard.resolveForDisplay(context, tonedEmoji, style, customFontVersion) ?: emoji
+    }
+    val hasVariants = remember(item, emoji, style, customFontVersion, compatVersion) {
+        item != null && (
+            EmojiSkinToneBuilder.isHandshake(emoji) ||
+                EmojiRenderGuard.supportedVariants(context, item, style, customFontVersion).isNotEmpty()
+            )
+    }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.86f else 1f,
+        animationSpec = SquishSpringSpec,
+        label = "emojiCellSquish"
+    )
     Box(
-        Modifier.height(cellHeight).clip(RoundedCornerShape(14.dp)).combinedClickable(
-            onLongClick = item?.takeIf { it.variants.isNotEmpty() }?.let { withVariants -> { onVariants(withVariants) } }
-        ) { onCommit(emoji) },
+        Modifier
+            .height(cellHeight)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(RoundedCornerShape(14.dp))
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onLongClick = item?.takeIf { hasVariants }?.let { withVariants -> { onVariants(withVariants, displayedEmoji) } }
+            ) { onCommit(displayedEmoji) },
         contentAlignment = Alignment.Center
     ) {
-        val displayedEmoji = SkinTone.apply(item, emoji)
-        EmojiGlyph(displayedEmoji, glyphSize, style, emojiFont)
-        if (item != null && item.variants.isNotEmpty() && item.emoji == emoji) {
-            // the dot in the corner: the emoji has skin tones
+        EmojiGlyph(displayedEmoji, glyphSize, style, emojiFont, customFontVersion = customFontVersion)
+        if (hasVariants && item != null && (item.emoji == emoji || EmojiSkinToneBuilder.isHandshake(emoji))) {
+            // the dot in the corner: the emoji has supported skin tones
             Box(
                 Modifier.align(Alignment.BottomEnd).padding(end = 4.dp, bottom = 4.dp).size(4.dp)
                     .clip(CircleShape).background(palette.muted)
@@ -709,6 +800,7 @@ internal fun EmojiSearchBarInHeader(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val density = LocalDensity.current
     val query = state.emojiQuery
     val cats = EmojiCatalog.categories
     val recents = state.emojiRecents
@@ -722,17 +814,26 @@ internal fun EmojiSearchBarInHeader(
             value = withContext(Dispatchers.Default) { EmojiCatalog.search(query, 30) }
         }
     }
-    val style = settings.emojiStyle
+    val style = EmojiStyles.normalizeStyle(settings.emojiStyle)
     val glyphSize = settings.emojiSizeDp.dp
     val searchFont = remember(context, settings) { FontRepository.resolve(context, settings) }
     val emojiFont = remember(settings.emojiFontVersion, style) {
-        if (style == EmojiStyles.SAMSUNG) FontRepository.samsungEmoji(context)
-        else FontRepository.emoji(context, settings.emojiFontVersion)
+        when (style) {
+            EmojiStyles.CUSTOM -> FontRepository.emoji(context, settings.emojiFontVersion)
+            else -> EmojiStyles.fontAssetPath(context, style)?.let { FontRepository.assetEmojiFont(context, it) }
+        }
     }
 
     val headerH = (if (settings.landscape) settings.headerHeightDp - 8f else settings.headerHeightDp).dp
     val buttonSize = headerH - 2.dp
     val pillHeight = headerH - 4.dp
+    var backTick by remember { mutableIntStateOf(0) }
+    val backNudge = remember { Animatable(0f) }
+    LaunchedEffect(backTick) {
+        if (backTick == 0) return@LaunchedEffect
+        backNudge.animateTo(-3.5f * density.density, tween(75))
+        backNudge.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 500f))
+    }
 
     Row(
         Modifier.fillMaxWidth().height(headerH),
@@ -741,14 +842,21 @@ internal fun EmojiSearchBarInHeader(
     ) {
         SquishButton(
             modifier = Modifier.requiredSize(buttonSize).clip(CircleShape).background(Color(0xFFE8D1A3)),
+            onClickLabel = tr("Back"),
             onClick = {
+                backTick++
                 HapticsEngine.tick(context, view, settings)
                 state.emojiSearchActive = false
                 state.emojiQuery = ""
                 actions.togglePanel(ActivePanel.EMOJI)
             }
         ) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, tr("Back"), tint = Color(0xFF2B251E), modifier = Modifier.size(20.dp))
+            Icon(
+                Icons.AutoMirrored.Rounded.ArrowBack,
+                tr("Back"),
+                tint = Color(0xFF2B251E),
+                modifier = Modifier.size(20.dp).graphicsLayer { translationX = backNudge.value }
+            )
         }
 
         Row(
@@ -782,14 +890,45 @@ internal fun EmojiSearchBarInHeader(
                 )
                 EmojiCaret(palette.onAccentSoft)
                 Spacer(Modifier.weight(1f))
-                Box(
-                    Modifier.requiredSize(20.dp).clip(CircleShape).clickable {
+                var clearTapCount by remember { mutableIntStateOf(0) }
+                val clearRot = remember { Animatable(0f) }
+                val clearScale = remember { Animatable(1f) }
+                LaunchedEffect(clearTapCount) {
+                    if (clearTapCount == 0) return@LaunchedEffect
+                    val r = launch {
+                        clearRot.animateTo(
+                            clearRot.value + 180f,
+                            spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
+                        )
+                        clearRot.snapTo(0f)
+                    }
+                    val s = launch {
+                        clearScale.animateTo(1.18f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                        clearScale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                    }
+                    r.join(); s.join()
+                }
+                SquishButton(
+                    modifier = Modifier.requiredSize(22.dp).clip(CircleShape),
+                    onClickLabel = tr("Clear"),
+                    onClick = {
+                        clearTapCount++
                         HapticsEngine.tick(context, view, settings)
                         state.emojiQuery = ""
-                    },
-                    contentAlignment = Alignment.Center
+                    }
                 ) {
-                    Icon(Icons.Rounded.Close, tr("Clear"), tint = palette.onAccentSoft, modifier = Modifier.size(12.dp))
+                    Box(Modifier.size(12.dp), contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.Close, tr("Clear"),
+                            tint = palette.onAccentSoft,
+                            modifier = Modifier.size(12.dp).graphicsLayer {
+                                transformOrigin = TransformOrigin.Center
+                                rotationZ = clearRot.value
+                                scaleX = clearScale.value
+                                scaleY = clearScale.value
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -799,17 +938,25 @@ internal fun EmojiSearchBarInHeader(
             contentAlignment = Alignment.CenterStart
         ) {
             if (results.isNotEmpty()) {
+                val compatVersion = EmojiCompatSupport.readyVersion
+                val displayItems = remember(results, style, settings.emojiFontVersion, compatVersion, SkinTone.tone) {
+                    results.mapNotNull { item ->
+                        EmojiRenderGuard.resolveForDisplay(
+                            context, SkinTone.apply(item, item.emoji), style, settings.emojiFontVersion
+                        )
+                    }.distinct()
+                }
                 LazyRow(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    items(results.size, key = { "srch_row:${results[it].emoji}" }) { i ->
-                        val item = results[i]
-                        Box(
-                            Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).clickable {
-                                HapticsEngine.tick(context, null, settings)
-                                actions.commitEmoji(item.emoji)
-                            },
-                            contentAlignment = Alignment.Center
+                    items(displayItems.size, key = { "srch_row:${displayItems[it]}" }) { i ->
+                        val displayed = displayItems[i]
+                        SquishButton(
+                            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)),
+                            onClick = {
+                                HapticsEngine.tick(context, view, settings)
+                                actions.commitEmoji(displayed)
+                            }
                         ) {
-                            EmojiGlyph(item.emoji, (glyphSize.value * 0.85f).dp, style, emojiFont)
+                            EmojiGlyph(displayed, (glyphSize.value * 0.85f).dp, style, emojiFont, customFontVersion = settings.emojiFontVersion)
                         }
                     }
                 }
@@ -833,6 +980,7 @@ internal fun EmojiResultsStrip(
     font: FontFamily
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val query = state.emojiQuery
     val cats = EmojiCatalog.categories
     val recents = state.emojiRecents
@@ -846,12 +994,14 @@ internal fun EmojiResultsStrip(
             value = withContext(Dispatchers.Default) { EmojiCatalog.search(query) }
         }
     }
-    val style = settings.emojiStyle
+    val style = EmojiStyles.normalizeStyle(settings.emojiStyle)
     val glyphSize = settings.emojiSizeDp.dp
     val cellSize = 38.dp
     val emojiFont = remember(settings.emojiFontVersion, style) {
-        if (style == EmojiStyles.SAMSUNG) FontRepository.samsungEmoji(context)
-        else FontRepository.emoji(context, settings.emojiFontVersion)
+        when (style) {
+            EmojiStyles.CUSTOM -> FontRepository.emoji(context, settings.emojiFontVersion)
+            else -> EmojiStyles.fontAssetPath(context, style)?.let { FontRepository.assetEmojiFont(context, it) }
+        }
     }
 
     Box(
@@ -860,17 +1010,25 @@ internal fun EmojiResultsStrip(
         contentAlignment = Alignment.CenterStart
     ) {
         if (results.isNotEmpty()) {
+            val compatVersion = EmojiCompatSupport.readyVersion
+            val displayItems = remember(results, style, settings.emojiFontVersion, compatVersion, SkinTone.tone) {
+                results.mapNotNull { item ->
+                    EmojiRenderGuard.resolveForDisplay(
+                        context, SkinTone.apply(item, item.emoji), style, settings.emojiFontVersion
+                    )
+                }.distinct()
+            }
             LazyRow(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                items(results.size, key = { "header_emoji:${results[it].emoji}" }) { i ->
-                    val item = results[i]
-                    Box(
-                        Modifier.size(cellSize).clip(RoundedCornerShape(12.dp)).clickable {
-                            HapticsEngine.tick(context, null, settings)
-                            actions.commitEmoji(item.emoji)
-                        },
-                        contentAlignment = Alignment.Center
+                items(displayItems.size, key = { "header_emoji:${displayItems[it]}" }) { i ->
+                    val displayed = displayItems[i]
+                    SquishButton(
+                        modifier = Modifier.size(cellSize).clip(RoundedCornerShape(12.dp)),
+                        onClick = {
+                            HapticsEngine.tick(context, view, settings)
+                            actions.commitEmoji(displayed)
+                        }
                     ) {
-                        EmojiGlyph(item.emoji, glyphSize, style, emojiFont)
+                        EmojiGlyph(displayed, glyphSize, style, emojiFont, customFontVersion = settings.emojiFontVersion)
                     }
                 }
             }
@@ -916,8 +1074,16 @@ private fun EmojiSearchResults(
         }
         gridItems(results, key = { "search:${it.emoji}" }, contentType = { "emoji" }) { item ->
             EmojiCell(
-                item.emoji, item, cellHeight, glyphSize, style, emojiFont, palette,
-                onCommit = { actions.commitEmoji(it) }, onVariants = onVariants
+                emoji = item.emoji,
+                item = item,
+                cellHeight = cellHeight,
+                glyphSize = glyphSize,
+                style = style,
+                emojiFont = emojiFont,
+                customFontVersion = settings.emojiFontVersion,
+                palette = palette,
+                onCommit = { actions.commitEmoji(it) },
+                onVariants = { variantItem, _ -> onVariants(variantItem) }
             )
         }
     }
@@ -937,17 +1103,51 @@ private fun EmojiTab(sel: Boolean, palette: KeyPalette, categoryId: String, titl
         "flags" -> Icons.Rounded.Flag
         else -> Icons.Rounded.Mood
     }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.86f else 1f,
+        animationSpec = SquishSpringSpec,
+        label = "emojiTabSquish"
+    )
+    val indicatorWidth by animateDpAsState(
+        targetValue = if (sel) 16.dp else 6.dp,
+        animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
+        label = "emojiTabIndicator"
+    )
+    var tapTick by remember { mutableIntStateOf(0) }
     Column(
-        Modifier.width(40.dp).fillMaxHeight().clip(RoundedCornerShape(12.dp))
+        Modifier
+            .width(40.dp)
+            .fillMaxHeight()
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clip(RoundedCornerShape(12.dp))
             .background(if (sel) palette.accentSoft else Color.Transparent)
-            .clickable(onClickLabel = title, onClick = onClick),
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClickLabel = title
+            ) {
+                tapTick++
+                onClick()
+            },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(icon, null, tint = if (sel) palette.onAccentSoft else palette.muted, modifier = Modifier.size(20.dp))
+        AnimatedEmojiCategoryIcon(
+            categoryId = categoryId,
+            icon = icon,
+            selected = sel,
+            tapTick = tapTick,
+            tint = if (sel) palette.onAccentSoft else palette.muted,
+            size = 20.dp
+        )
         Spacer(Modifier.height(2.dp))
         Box(
-            Modifier.width(if (sel) 16.dp else 6.dp).height(2.dp).clip(CircleShape)
+            Modifier.width(indicatorWidth).height(2.dp).clip(CircleShape)
                 .background(if (sel) palette.accent else Color.Transparent)
         )
     }
@@ -957,12 +1157,18 @@ private fun EmojiTab(sel: Boolean, palette: KeyPalette, categoryId: String, titl
 @Composable
 internal fun EmojiSearchBar(state: KeyboardState, actions: KeyboardActions, settings: KeyboardSettings, palette: KeyPalette, font: FontFamily) {
     val context = LocalContext.current
+    val view = LocalView.current
     val query = state.emojiQuery
     val cats = EmojiCatalog.categories
-    val style = settings.emojiStyle
+    val style = EmojiStyles.normalizeStyle(settings.emojiStyle)
     val glyphSize = settings.emojiSizeDp.dp
     val cellSize = (settings.emojiSizeDp + 14f).dp
-    val emojiFont = remember(settings.emojiFontVersion) { FontRepository.emoji(context, settings.emojiFontVersion) }
+    val emojiFont = remember(settings.emojiFontVersion, style) {
+        when (style) {
+            EmojiStyles.CUSTOM -> FontRepository.emoji(context, settings.emojiFontVersion)
+            else -> EmojiStyles.fontAssetPath(context, style)?.let { FontRepository.assetEmojiFont(context, it) }
+        }
+    }
     // Поиск по всему каталогу — не работа для главного потока: пока он идёт, клавиатура должна успевать набирать.
     // Небольшая пауза склеивает быстрый набор: следующая буква отменяет предыдущий запрос.
     val recents = state.emojiRecents
@@ -988,23 +1194,38 @@ internal fun EmojiSearchBar(state: KeyboardState, actions: KeyboardActions, sett
                 color = if (query.isEmpty()) palette.muted else palette.onLetter, fontFamily = font, fontSize = 15.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis
             )
-            Box(
-                Modifier.size(36.dp).clip(CircleShape).clickable { actions.togglePanel(ActivePanel.EMOJI) },
-                contentAlignment = Alignment.Center
+            SquishButton(
+                modifier = Modifier.size(36.dp).clip(CircleShape),
+                onClickLabel = tr("Close"),
+                onClick = {
+                    HapticsEngine.tick(context, view, settings)
+                    actions.togglePanel(ActivePanel.EMOJI)
+                }
             ) { Icon(Icons.Rounded.Close, tr("Close"), tint = palette.muted, modifier = Modifier.size(20.dp)) }
         }
+        val compatVersion = EmojiCompatSupport.readyVersion
+        val displayItems = remember(results, style, settings.emojiFontVersion, compatVersion, SkinTone.tone) {
+            results.mapNotNull { item ->
+                EmojiRenderGuard.resolveForDisplay(
+                    context, SkinTone.apply(item, item.emoji), style, settings.emojiFontVersion
+                )
+            }.distinct()
+        }
         LazyRow(Modifier.fillMaxWidth().height(cellSize), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (results.isEmpty()) item {
+            if (displayItems.isEmpty()) item {
                 Box(Modifier.fillMaxHeight().padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
                     Text(tr("Nothing found"), color = palette.muted, fontFamily = font, fontSize = 14.sp)
                 }
             }
-            items(results.size) { i ->
-                val item = results[i]
-                Box(
-                    Modifier.size(cellSize).clip(RoundedCornerShape(14.dp)).clickable { actions.commitEmoji(item.emoji) },
-                    contentAlignment = Alignment.Center
-                ) { EmojiGlyph(item.emoji, glyphSize, style, emojiFont) }
+            items(displayItems.size) { i ->
+                val displayed = displayItems[i]
+                SquishButton(
+                    modifier = Modifier.size(cellSize).clip(RoundedCornerShape(14.dp)),
+                    onClick = {
+                        HapticsEngine.tick(context, view, settings)
+                        actions.commitEmoji(displayed)
+                    }
+                ) { EmojiGlyph(displayed, glyphSize, style, emojiFont, customFontVersion = settings.emojiFontVersion) }
             }
         }
     }
@@ -1221,6 +1442,12 @@ private fun ClipboardPanelContent(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // высота шапки постоянная — записи не прыгают, когда «Очистить» пропадает
+        val context = LocalContext.current
+        val view = LocalView.current
+        val triggerHaptic = {
+            HapticsEngine.keyPress(context, view, settings, false)
+        }
+
         Row(
             Modifier.fillMaxWidth().height(44.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1228,10 +1455,25 @@ private fun ClipboardPanelContent(
         ) {
             Text(tr("Clipboard"), Modifier.weight(1f), color = palette.onLetter, fontFamily = font, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
             if (pinned.isNotEmpty()) {
+                val pinInteraction = remember { MutableInteractionSource() }
+                val pinPressed by pinInteraction.collectIsPressedAsState()
+                val pinScale by animateFloatAsState(
+                    targetValue = if (pinPressed) 0.86f else 1f,
+                    animationSpec = SquishSpringSpec,
+                    label = "pinFilterSquish"
+                )
                 Box(
-                    Modifier.size(36.dp).clip(CircleShape)
+                    Modifier.size(36.dp)
+                        .graphicsLayer {
+                            scaleX = pinScale
+                            scaleY = pinScale
+                        }
+                        .clip(CircleShape)
                         .background(if (activeOnlyPinned) palette.accent else palette.func)
-                        .clickable { onlyPinned = !onlyPinned },
+                        .clickable(interactionSource = pinInteraction, indication = null) {
+                            triggerHaptic()
+                            onlyPinned = !onlyPinned
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -1243,7 +1485,36 @@ private fun ClipboardPanelContent(
                 }
             }
             if (!activeOnlyPinned && items.size > pinned.size) {
-                PillButton(tr("Clear"), palette.func, palette.onFunc, font) { onAskClear() }
+                PillButton(tr("Clear"), palette.func, palette.onFunc, font) {
+                    triggerHaptic()
+                    onAskClear()
+                }
+            }
+        }
+        val needsPhotoAccess = settings.clipScreenshots && !settings.incognito && !ClipStore.hasPhotoAccess(context)
+        if (needsPhotoAccess) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.accentSoft)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.Screenshot, null, tint = palette.onAccentSoft, modifier = Modifier.size(18.dp))
+                Text(
+                    tr("Allow photo access to capture screenshots"),
+                    color = palette.onAccentSoft,
+                    fontFamily = font,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    modifier = Modifier.weight(1f)
+                )
+                PillButton(tr("Grant access"), palette.accent, palette.onAccent, font) {
+                    actions.requestPhotoPermission()
+                }
             }
         }
         if (items.isEmpty()) {
@@ -1260,30 +1531,66 @@ private fun ClipboardPanelContent(
                 gridItems(items, key = { it }) { t ->
                     val isPinned = t in pinned
                     val image = ClipImages.isImage(t)
+                    val copyFeedback = rememberCopyFeedbackState(t)
                     Box(
-                        Modifier.fillMaxWidth().animateItem().clip(RoundedCornerShape(16.dp))
+                        Modifier.fillMaxWidth()
+                            .animateItem()
+                            .then(if (!image) Modifier.defaultMinSize(minHeight = 96.dp) else Modifier)
+                            .clip(RoundedCornerShape(16.dp))
                             .background(if (isPinned) palette.accentSoft else palette.onLetter.copy(alpha = 0.07f).compositeOver(palette.letter))
                             .then(if (isPinned) Modifier.border(1.5.dp, palette.accent.copy(alpha = 0.6f), RoundedCornerShape(16.dp)) else Modifier)
                             .combinedClickable(onLongClick = { actions.togglePinClip(t) }) { actions.commitClip(t) }
                     ) {
                         if (image) {
-                            // картинка — во всю плитку, как в Gboard
                             ClipThumb(t, Modifier.fillMaxWidth().height(112.dp), palette.func)
                         } else {
                             Text(
                                 t, color = if (isPinned) palette.onAccentSoft else palette.onLetter, fontFamily = font, fontSize = 14.sp,
                                 maxLines = 4, overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 34.dp)
+                                modifier = Modifier.padding(start = 12.dp, top = 12.dp, bottom = 12.dp, end = 36.dp)
                             )
                         }
-                        // на картинке значки — на тёмной подложке, чтобы читались на любом фоне
                         val badgeBg = if (image) Color.Black.copy(alpha = 0.45f) else Color.Transparent
                         val badgeFg = if (image) Color.White else palette.muted
                         Column(Modifier.align(Alignment.TopEnd).padding(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            var delCardTapCount by remember(t) { mutableIntStateOf(0) }
+                            val delCardRot = remember(t) { Animatable(0f) }
+                            val delCardScale = remember(t) { Animatable(1f) }
+                            LaunchedEffect(delCardTapCount) {
+                                if (delCardTapCount == 0) return@LaunchedEffect
+                                val r = launch {
+                                    delCardRot.animateTo(
+                                        delCardRot.value + 180f,
+                                        spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
+                                    )
+                                    delCardRot.snapTo(0f)
+                                }
+                                val s = launch {
+                                    delCardScale.animateTo(1.18f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                                    delCardScale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                                }
+                                r.join(); s.join()
+                            }
                             Box(
-                                Modifier.size(28.dp).clip(CircleShape).background(badgeBg).clickable { onAskDelete(t) },
+                                Modifier.size(28.dp).clip(CircleShape).background(badgeBg).clickable {
+                                    delCardTapCount++
+                                    onAskDelete(t)
+                                },
                                 contentAlignment = Alignment.Center
-                            ) { Icon(Icons.Rounded.Close, tr("Delete"), tint = badgeFg, modifier = Modifier.size(16.dp)) }
+                            ) {
+                                Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.Close, tr("Delete"),
+                                        tint = badgeFg,
+                                        modifier = Modifier.size(16.dp).graphicsLayer {
+                                            transformOrigin = TransformOrigin.Center
+                                            rotationZ = delCardRot.value
+                                            scaleX = delCardScale.value
+                                            scaleY = delCardScale.value
+                                        }
+                                    )
+                                }
+                            }
                             Box(
                                 Modifier.size(28.dp).clip(CircleShape).background(badgeBg).clickable { actions.togglePinClip(t) },
                                 contentAlignment = Alignment.Center
@@ -1291,6 +1598,22 @@ private fun ClipboardPanelContent(
                                 Icon(
                                     if (isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin, tr("Pin"),
                                     tint = if (isPinned) palette.accent else badgeFg, modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Box(
+                                Modifier.size(28.dp).clip(CircleShape)
+                                    .background(if (copyFeedback.isCopied && !image) palette.accent.copy(alpha = 0.14f) else badgeBg)
+                                    .clickable {
+                                        copyFeedback.trigger()
+                                        actions.copyClip(t)
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                MorphingCopyIcon(
+                                    copied = copyFeedback.isCopied,
+                                    tint = badgeFg,
+                                    copiedTint = if (image) Color.White else palette.accent,
+                                    size = 16.dp
                                 )
                             }
                         }

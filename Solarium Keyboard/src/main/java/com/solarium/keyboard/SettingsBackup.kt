@@ -177,42 +177,31 @@ internal fun BackupPage() {
         ActionItem(Icons.Rounded.RestartAlt, "Reset settings", "The dictionary, plugins and recent emoji are kept", onClick = { confirm = "settings" })
     }
     SettingsSection("Data") {
-        ActionItem(Icons.Rounded.AutoFixHigh, "Clear learned words", "Suggestions will forget your words and word pairs", onClick = { confirm = "dict" })
-        ActionItem(Icons.Rounded.History, "Clear recent emoji", null, onClick = {
-            EmojiRecents.clear(context)
-            Toast.makeText(context, tr("Done"), Toast.LENGTH_SHORT).show()
-        })
         ActionItem(Icons.Rounded.DeleteForever, "Delete all personal data", "Learned words, clipboard history, recent emoji and API keys", onClick = { confirm = "all" })
     }
     confirm?.let { what ->
         AlertDialog(
             onDismissRequest = { confirm = null },
             icon = { Icon(Icons.Rounded.RestartAlt, null) },
-            title = { Text(tr(when (what) { "dict" -> "Clear the dictionary?"; "all" -> "Delete personal data?"; else -> "Reset settings?" })) },
+            title = { Text(tr(if (what == "all") "Delete personal data?" else "Reset settings?")) },
             text = {
                 Text(
-                    tr(when (what) {
-                        "dict" -> "All learned words will be deleted."
-                        "all" -> "The keyboard will forget your words, clipboard history, recent emoji and the keys for AI services and GIFs. Settings and themes will stay."
-                        else -> "Sizes, colours, theme, font, background and vibration will return to their defaults."
-                    })
+                    tr(if (what == "all")
+                        "The keyboard will forget your words, clipboard history, recent emoji and the keys for AI services and GIFs. Settings and themes will stay."
+                    else
+                        "Sizes, colours, theme, font, background and vibration will return to their defaults.")
                 )
             },
             confirmButton = {
                 Button(onClick = {
-                    when (what) {
-                        "dict" -> {
-                            WordPredictorEngine.clearUserData()
-                            CjkUser.clear()
-                        }
-                        "all" -> {
-                            PrivateData.wipe(context)
-                            Toast.makeText(context, tr("Personal data deleted"), Toast.LENGTH_SHORT).show()
-                        }
-                        else -> KeyboardPrefs.resetAll(context)
+                    if (what == "all") {
+                        PrivateData.wipe(context)
+                        Toast.makeText(context, tr("Personal data deleted"), Toast.LENGTH_SHORT).show()
+                    } else {
+                        KeyboardPrefs.resetAll(context)
                     }
                     confirm = null
-                }) { Text(tr(when (what) { "dict" -> "Clear"; "all" -> "Delete"; else -> "Reset" })) }
+                }) { Text(tr(if (what == "all") "Delete" else "Reset")) }
             },
             dismissButton = { TextButton(onClick = { confirm = null }) { Text(tr("Cancel")) } }
         )

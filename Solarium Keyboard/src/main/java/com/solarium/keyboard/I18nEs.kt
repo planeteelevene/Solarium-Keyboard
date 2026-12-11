@@ -46,7 +46,7 @@ internal val ES_STRINGS: Map<String, String> = hashMapOf(
     "Size & buttons" to "Tamaño y botones",
     "Key height, number row, keys next to space, one-handed mode" to "Altura de teclas, fila de números, teclas junto al espacio, modo una mano",
     "Emoji & icons" to "Emoji e iconos",
-    "Emoji style (Twemoji, Noto, Blob…), custom button icons" to "Estilo de emoji (Twemoji, Noto, Blob…), iconos de botones personalizados",
+    "Emoji style (Twemoji, Google, Samsung…), custom button icons" to "Estilo de emoji (Twemoji, Google, Samsung…), iconos de botones personalizados",
     "Toolbar" to "Barra de herramientas",
     "Which buttons are shown and in what order" to "Qué botones se muestran y en qué orden",
     "Languages" to "Idiomas",

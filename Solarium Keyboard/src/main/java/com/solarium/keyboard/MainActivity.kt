@@ -148,6 +148,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         CrashLog.install(this)
         super.onCreate(savedInstanceState)
+        EmojiCompatSupport.ensureInit(this)
         KeyboardPrefs.ensureInit(this)
         WordPredictorEngine.ensureInitialized(this)
         IconStore.ensureLoaded(this)
@@ -163,6 +164,20 @@ class MainActivity : ComponentActivity() {
                     if (MicPermissionPrompt.pending) {
                         MicPermissionPrompt.pending = false
                         if (!hasMicPermission(this@MainActivity)) micPromptLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                }
+                // "Grant access" from the clipboard panel: system photo permission prompt as soon as the app opens
+                val photoPromptLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+                    if (ClipStore.hasPhotoAccess(this@MainActivity)) {
+                        KeyboardPrefs.edit(this@MainActivity) { putBoolean("clip_screenshots", true) }
+                    }
+                }
+                LaunchedEffect(PhotoPermissionPrompt.pending) {
+                    if (PhotoPermissionPrompt.pending) {
+                        PhotoPermissionPrompt.pending = false
+                        if (!ClipStore.hasPhotoAccess(this@MainActivity)) {
+                            photoPromptLauncher.launch(ClipStore.photoPermissions())
+                        }
                     }
                 }
                 // new users get the first-run setup first: theme, shapes, the features they need
@@ -202,12 +217,16 @@ enum class SettingsPage(val title: String, val subtitle: String, val icon: Image
     POWER("Power saving", "When it kicks in and what it switches off", Icons.Rounded.BatterySaver, ExpressiveShapePreset.CLOVER_4),
     PLUGINS("Plugins and mods", "Scripts, custom panels and buttons, drawing over the keyboard, themes", Icons.Rounded.Extension, ExpressiveShapePreset.FLOWER_6),
     BACKUP("Backup", "Export and import settings, reset, learned words", Icons.Rounded.Backup, ExpressiveShapePreset.CLOVER_4),
+    USAGE_STATS("Usage statistics", "Copied, pasted, clean pastes and typing stats", Icons.Rounded.BarChart, ExpressiveShapePreset.COOKIE_12),
+    FEATURES("Features", "All recent capabilities, features and innovations", Icons.Rounded.Stars, ExpressiveShapePreset.SUNNY_8),
+    LICENSES("Licences & Credits", "Open-source software, fonts and emoji credits", Icons.Rounded.Article, ExpressiveShapePreset.SUNNY_8),
     ABOUT("About", "Version, features and licences", Icons.Rounded.Info, ExpressiveShapePreset.CIRCLE);
 
     /** Where "Back" leads: nested pages return to their section, the rest to Home. */
     val parent: SettingsPage
         get() = when (this) {
             THEME_EDITOR -> THEMES
+            FEATURES, LICENSES -> ABOUT
             else -> HOME
         }
 }
@@ -246,6 +265,11 @@ internal fun hasMicPermission(context: Context): Boolean =
 
 /** "Allow microphone" from the keyboard: open settings and show the system prompt at once. */
 internal object MicPermissionPrompt {
+    var pending by mutableStateOf(false)
+}
+
+/** "Grant access" for screenshots from the clipboard panel: open settings and show the system photo prompt at once. */
+internal object PhotoPermissionPrompt {
     var pending by mutableStateOf(false)
 }
 
@@ -442,6 +466,7 @@ private fun SettingsPageScaffold(
         if (home) (if (settings.classicSettingsUi) "classic_$section" else "tab_$section") else page
     }
     val scrollState = rememberPersistedScrollState(scrollKey)
+    var userScrollEnabled by remember(page) { mutableStateOf(true) }
     val showBottomBar = home && !settings.classicSettingsUi
     val cs = MaterialTheme.colorScheme
 
@@ -483,16 +508,79 @@ private fun SettingsPageScaffold(
                         },
                         actions = {
                             if (home) {
-                                Row(
-                                    Modifier.padding(end = 8.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    FilledTonalIconButton(onClick = { onNavigate(SettingsPage.PLUGINS) }) {
-                                        Icon(Icons.Rounded.Extension, tr("Plugins & mods"))
+                                val context = LocalContext.current
+                                var autoCheckTriggered by remember { mutableStateOf(false) }
+                                LaunchedEffect(Unit) {
+                                    if (!autoCheckTriggered) {
+                                        autoCheckTriggered = true
+                                        Updater.autoCheck(context)
                                     }
-                                    FilledTonalIconButton(onClick = { onNavigate(SettingsPage.WHATS_NEW) }) {
-                                        Icon(Icons.Rounded.NewReleases, tr("What's new"))
+                                }
+                                val hasUpdate = Updater.available != null
+                                val infiniteTransition = rememberInfiniteTransition(label = "updateBellBeacon")
+                                val beaconAlpha by if (hasUpdate) {
+                                    infiniteTransition.animateFloat(
+                                        initialValue = 1.0f,
+                                        targetValue = 0.22f,
+                                        animationSpec = infiniteRepeatable(
+                                            animation = tween(900, easing = LinearEasing),
+                                            repeatMode = RepeatMode.Reverse
+                                        ),
+                                        label = "beaconAlpha"
+                                    )
+                                } else {
+                                    rememberUpdatedState(1.0f)
+                                }
+                                val beaconScale by if (hasUpdate) {
+                                    infiniteTransition.animateFloat(
+                                        initialValue = 1.0f,
+                                        targetValue = 1.14f,
+                                        animationSpec = infiniteRepeatable(
+                                            animation = tween(900, easing = FastOutSlowInEasing),
+                                            repeatMode = RepeatMode.Reverse
+                                        ),
+                                        label = "beaconScale"
+                                    )
+                                } else {
+                                    rememberUpdatedState(1.0f)
+                                }
+
+                                Box(
+                                    modifier = Modifier.padding(end = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    FilledTonalIconButton(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/planeteelevene/Solarium-Keyboard/releases")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Notifications,
+                                            contentDescription = tr("GitHub Releases"),
+                                            modifier = Modifier.graphicsLayer {
+                                                alpha = beaconAlpha
+                                                scaleX = beaconScale
+                                                scaleY = beaconScale
+                                                transformOrigin = TransformOrigin.Center
+                                            }
+                                        )
+                                    }
+                                    if (hasUpdate) {
+                                        Box(
+                                            Modifier
+                                                .size(10.dp)
+                                                .align(Alignment.TopEnd)
+                                                .offset(x = (-2).dp, y = 2.dp)
+                                                .graphicsLayer {
+                                                    alpha = beaconAlpha
+                                                    scaleX = beaconScale
+                                                    scaleY = beaconScale
+                                                }
+                                                .clip(CircleShape)
+                                                .background(cs.primary)
+                                        )
                                     }
                                 }
                             }
@@ -522,7 +610,7 @@ private fun SettingsPageScaffold(
             Column(
                 modifier = Modifier.fillMaxSize()
                     .settingsEdgeBlur(top = 0.dp, bottom = bottomBlur, tint = cs.surfaceContainer)
-                    .verticalScroll(scrollState)
+                    .verticalScroll(scrollState, enabled = userScrollEnabled)
                     .padding(top = topBarPad)
                     .then(if (showBottomBar) Modifier.padding(bottom = padding.calculateBottomPadding()) else Modifier.navigationBarsPadding())
                     .padding(horizontal = 16.dp),
@@ -532,6 +620,7 @@ private fun SettingsPageScaffold(
                     LocalTargetSettingId provides targetSettingId,
                     LocalClearTarget provides onClearTarget,
                     LocalSettingsScrollState provides scrollState,
+                    LocalSettingsScrollEnabled provides { enabled -> userScrollEnabled = enabled },
                     LocalSettingsFilter provides if (hasOwnSearch || home) "" else filterQuery
                 ) {
                     if (home && homeQuery.isNotBlank()) {
@@ -576,6 +665,9 @@ private fun SettingsPageScaffold(
                         SettingsPage.FEEDBACK -> FeedbackPage(settings)
                         SettingsPage.PLUGINS -> PluginsPage()
                         SettingsPage.BACKUP -> BackupPage()
+                        SettingsPage.USAGE_STATS -> UsageStatsPage(settings)
+                        SettingsPage.FEATURES -> FeaturesPage()
+                        SettingsPage.LICENSES -> LicensesPage()
                         SettingsPage.ABOUT -> AboutPage(settings, onNavigate)
                     }
                 }
@@ -688,7 +780,7 @@ private fun HomePage(settings: KeyboardSettings, onNavigate: (SettingsPage) -> U
             }
         }
         SettingsSection("Clips, Feedback & Power") {
-            for (p in listOf(SettingsPage.CLIPBOARD, SettingsPage.FEEDBACK, SettingsPage.POWER)) {
+            for (p in listOf(SettingsPage.CLIPBOARD, SettingsPage.FEEDBACK, SettingsPage.POWER, SettingsPage.PLUGINS, SettingsPage.ABOUT)) {
                 CategoryTile(p, i++, selected = p == selected || p == selected?.parent, expressive = expressive) { onNavigate(p) }
             }
             if (imeSelected && !micGranted) {
@@ -758,7 +850,7 @@ private fun HomePage(settings: KeyboardSettings, onNavigate: (SettingsPage) -> U
             }
         }
         SettingsSection("Clips, Feedback & Power") {
-            for (p in listOf(SettingsPage.CLIPBOARD, SettingsPage.FEEDBACK, SettingsPage.POWER)) {
+            for (p in listOf(SettingsPage.CLIPBOARD, SettingsPage.FEEDBACK, SettingsPage.POWER, SettingsPage.PLUGINS)) {
                 CategoryTile(p, i++, selected = p == selected || p == selected?.parent, expressive = expressive) { onNavigate(p) }
             }
             if (imeSelected && !micGranted) {
@@ -1250,22 +1342,42 @@ internal fun AboutContent(
             expressive = expressive
         ) { onNavigate(SettingsPage.BACKUP) }
         AppLanguageItem(settings)
-        ToggleItem(
-            Icons.Rounded.ViewAgenda,
-            "Classic settings layout",
-            "No bottom bar — all sections in a single list",
-            settings.classicSettingsUi
-        ) { KeyboardPrefs.edit(context) { putBoolean("classic_settings_ui", it) } }
+        CategoryTile(
+            SettingsPage.USAGE_STATS,
+            index = 2,
+            selected = selected == SettingsPage.USAGE_STATS,
+            expressive = expressive
+        ) { onNavigate(SettingsPage.USAGE_STATS) }
     }
     var crash by remember { mutableStateOf(CrashLog.read(context)) }
     crash?.let { report ->
         SettingsSection("Last crash") {
             InfoCard(Icons.Rounded.BugReport, report.lineSequence().firstOrNull { it.contains("Exception") || it.contains("Error") }?.take(200) ?: report.take(200))
-            ActionItem(Icons.Rounded.ContentCopy, "Copy the crash report", "Send it to the developer — it can help find the cause", onClick = {
-                val cm = context.getSystemService(android.content.ClipboardManager::class.java)
-                cm?.setPrimaryClip(android.content.ClipData.newPlainText("crash", report))
-                Toast.makeText(context, tr("Copied"), Toast.LENGTH_SHORT).show()
-            })
+            val crashCopyFeedback = rememberCopyFeedbackState("crash_report")
+            ActionItem(
+                Icons.Rounded.ContentCopy,
+                "Copy the crash report",
+                "Send it to the developer — it can help find the cause",
+                onClick = {
+                    val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("crash", report))
+                    crashCopyFeedback.trigger()
+                    Toast.makeText(context, tr("Copied"), Toast.LENGTH_SHORT).show()
+                },
+                leading = {
+                    Box(
+                        Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        MorphingCopyIcon(
+                            copied = crashCopyFeedback.isCopied,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            copiedTint = MaterialTheme.colorScheme.primary,
+                            size = 22.dp
+                        )
+                    }
+                }
+            )
             ActionItem(Icons.Rounded.Delete, "Remove the report", null, onClick = {
                 CrashLog.clear(context)
                 crash = null
@@ -1273,47 +1385,53 @@ internal fun AboutContent(
         }
     }
     SettingsSection("Updates") {
-        val scope = rememberCoroutineScope()
-        var auto by remember { mutableStateOf(Updater.autoEnabled(context)) }
         ActionItem(
             Icons.Rounded.SystemUpdate, "Check for updates",
-            when {
-                Updater.checking -> tr("Checking…")
-                Updater.error != null -> Updater.error
-                Updater.available != null -> tr("Version {0} is available", Updater.available!!.version)
-                Updater.upToDate -> tr("You have the latest version")
-                else -> tr("New versions come from GitHub")
-            },
-            onClick = { scope.launch { Updater.check(context) } }
+            "Open GitHub repository for releases and updates",
+            shape = groupCardShape(0, 2),
+            onClick = { openUrl("https://github.com/planeteelevene/Solarium-Keyboard") }
         )
-        ToggleItem(Icons.Rounded.Autorenew, "Check on launch", "Once per settings launch, no background work", auto) { v ->
-            auto = v
+        ToggleItem(Icons.Rounded.Autorenew, "Check on launch", "Once per settings launch, no background work", Updater.autoEnabled(context), shape = groupCardShape(1, 2)) { v ->
             Updater.setAuto(context, v)
         }
     }
     UpdateCard()
+    SettingsSection("Information") {
+        ActionItem(
+            Icons.Rounded.Stars, "Features", "All recent capabilities, features and innovations",
+            shape = groupCardShape(0, 2),
+            onClick = { onNavigate(SettingsPage.FEATURES) }
+        )
+        ActionItem(
+            Icons.AutoMirrored.Rounded.Article, "Licences & Credits", "Open-source software, fonts and emoji credits",
+            shape = groupCardShape(1, 2),
+            onClick = { onNavigate(SettingsPage.LICENSES) }
+        )
+    }
+}
+
+@Composable
+private fun FeaturesPage() {
+    val cs = MaterialTheme.colorScheme
     SettingsSection("Features") {
-        listOf(
+        val featureList = listOf(
+            Icons.Rounded.AutoAwesome to "Bubbly Physics & Morphing Animations: Expressive spring animations and confirmation morphs across Delete, Shift, Enter, Symbols (?123), Microphone, and every Action Bar button.",
+            Icons.Rounded.DynamicFeed to "Stationary Pop-In-Place Toasts: Instant, zero-slide confirmation pills for every editing and cursor action.",
+            Icons.Rounded.AutoFixHigh to "Smart Clean Paste Engine: Automatic detection and formatting cleanup for messy Markdown, HTML tags, and broken line wraps, with raw paste fallback.",
+            Icons.Rounded.BarChart to "Live Local Usage Statistics: Real-time, 100% offline counters tracking your copies, pastes, cuts, selections, undos, and redos.",
+            Icons.Rounded.EmojiEmotions to "Global Emoji Skin-Tone Sync & Clean Rendering: Persistent skin-tone selection across all emojis with split-glyph protection.",
+            Icons.Rounded.ViewAgenda to "Toolbar-First Launch & Streamlined Clipboard: Opens straight into your dominant feature toolbar with haptic-enabled clipboard controls.",
             Icons.Rounded.Palette to "Material You: colours from your wallpaper or any colour of your own",
             Icons.Rounded.Extension to "JavaScript mods: custom panels, buttons, keys, events and suggestions",
             Icons.Rounded.Language to tr("{0} languages — with frequency dictionaries, Pinyin, Kana, Hangul and Telex", Languages.all.size),
-            Icons.Rounded.EmojiEmotions to "All Unicode 16 emoji with search and built-in styles",
             Icons.Rounded.Brush to "Custom icons for any buttons and emoji tabs",
             Icons.Rounded.Swipe to "Cursor by swiping on the space bar, delete words by swiping on ⌫",
             Icons.Rounded.SwapHoriz to "One-handed mode",
             Icons.Rounded.Translate to "Translator, GIFs, clipboard, voice input",
-            Icons.Rounded.Spellcheck to "Suggestions and auto-correction that learn your words",
-            Icons.Rounded.ColorLens to "Independent colour palettes for the app menus/settings and the keyboard surface, with a dedicated option for keyboard colour",
-            Icons.Rounded.Edit to "Manual numeric editing by tapping slider value readouts across the app",
-            Icons.Rounded.VerticalAlignTop to "1–0 number row pinned at the top across pages (Letters, Symbols, Symbols 2) synced with the first-page position, with other special characters filling empty spaces so rows stay full and balanced",
-            Icons.Rounded.OpenWith to "Omnidirectional free-roam cursor movement",
-            Icons.Rounded.SelectAll to "Two-way Shift + Spacebar text selection while keeping Shift double-tap Caps Lock and new-sentence autocorrect working cleanly",
-            Icons.Rounded.SmartButton to "Matching rounded pill containers across the Shift, Symbols (?123 / ABC), Delete, and Enter keys, plus bubbly pill styling for the Microphone button with harmonised theme colours that do not clash",
-            Icons.Rounded.AspectRatio to "Locked keyboard height, row geometry, and alignment when switching between the letters page and the symbols/numbers page with zero stretching",
-            Icons.Rounded.Vibration to "Static background on the letters page and lively motion/shake when switching to the symbols page",
-            Icons.Rounded.Translate to "Clean British English (en-GB) localisation with leftover foreign plug-in labels removed"
-        ).forEach { (icon, text) ->
-            GroupItem(filterTitle = text) {
+            Icons.Rounded.Spellcheck to "Suggestions and auto-correction that learn your words"
+        )
+        featureList.forEachIndexed { idx, (icon, text) ->
+            GroupItem(filterTitle = text, shape = groupCardShape(idx, featureList.size)) {
                 Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconBadge(icon)
                     Text(tr(text), style = MaterialTheme.typography.bodyLarge, color = cs.onSurface)
@@ -1321,11 +1439,16 @@ internal fun AboutContent(
             }
         }
     }
-    SettingsSection("Licences", keywords = listOf("licence", "license", "credits", "open source", "font", "emoji")) {
-        GroupItem {
+}
+
+@Composable
+private fun LicensesPage() {
+    val cs = MaterialTheme.colorScheme
+    SettingsSection("Licences & Credits") {
+        GroupItem(shape = RoundedCornerShape(24.dp)) {
             Text(
                 "Twemoji © Twitter / jdecked — CC-BY 4.0\n" +
-                    "Noto Emoji, Blobmoji © Google — Apache 2.0\n" +
+                    "Noto Emoji © Google — Apache 2.0\n" +
                     "OpenMoji © HfG Schwäbisch Gmünd — CC BY-SA 4.0\n" +
                     "Emoji names: Unicode CLDR — Unicode License\n" +
                     "Pinyin: mozillazg/pinyin-data, phrase-pinyin-data — MIT; OpenCC — Apache 2.0\n" +

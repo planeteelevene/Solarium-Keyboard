@@ -246,6 +246,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.6")
     implementation("androidx.savedstate:savedstate-ktx:1.2.1")
+    implementation("androidx.datastore:datastore-preferences:1.1.7")
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
@@ -271,8 +272,9 @@ dependencies {
     // ставит baseline-профили Compose при установке: быстрее первый показ клавиатуры и прокрутка
     implementation("androidx.profileinstaller:profileinstaller:1.3.1")
 
-    implementation("androidx.emoji2:emoji2:1.5.0")
-    implementation("androidx.emoji2:emoji2-emojipicker:1.5.0") {
+    implementation("androidx.emoji2:emoji2:1.7.0")
+    implementation("androidx.emoji2:emoji2-bundled:1.7.0")
+    implementation("androidx.emoji2:emoji2-emojipicker:1.7.0") {
         exclude(group = "com.google.guava")
     }
 

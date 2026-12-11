@@ -2,6 +2,7 @@
 <paths>
     <cache-path name="shared_gifs" path="gifs/" />
     <cache-path name="shared_themes" path="shared_themes/" />
+    <cache-path name="clipboard_screenshots" path="clipboard_screenshots/" />
     <files-path name="clips" path="clips/" />
     <cache-path name="updates" path="updates/" />
 </paths>

@@ -16,12 +16,19 @@ object SettingsSearch {
 
         // App / Gear Tab & Home items
         add(SettingsPage.HOME,
-            "Classic settings view" to "classic_settings_view",
-            "Classic settings layout" to "classic_settings_view",
             "Keyboard preview" to "keyboard_preview",
             "App language" to "app_language",
             "Check for updates" to "check_updates",
             "Check on launch" to "check_on_launch"
+        )
+
+        // Usage statistics
+        add(SettingsPage.USAGE_STATS,
+            "Usage statistics" to "usage_statistics",
+            "Copied" to "usage_statistics",
+            "Pasted" to "usage_statistics",
+            "Clean pastes" to "usage_statistics",
+            "Reset statistics" to "usage_statistics"
         )
 
         // AI Agents
@@ -46,6 +53,8 @@ object SettingsSearch {
 
         // Themes
         add(SettingsPage.THEMES,
+            "Classic settings view" to "classic_settings_view",
+            "Classic settings layout" to "classic_settings_view",
             "Minecraft" to "minecraft",
             "Samsung" to "samsung",
             "Nothing" to "nothing",
@@ -94,6 +103,8 @@ object SettingsSearch {
             "Special keys" to "special_keys",
             "Key opacity" to "key_opacity",
             "Key background" to "key_background",
+            "Action toast colour" to "action_toast_colour",
+            "Toast colour" to "action_toast_colour",
             "Restore theme colours" to "restore_colours"
         )
 
@@ -147,7 +158,8 @@ object SettingsSearch {
             "Key to the right of space" to "right_of_space",
             "Button at the top right" to "top_right_button",
             "Full width for the suggestions" to "full_width_suggestions",
-            "Long-press popup appearance" to "popup_appearance"
+            "Long-press popup appearance" to "popup_appearance",
+            "Keep symbol pages open" to "keep_symbol_pages_open"
         )
 
         // Font
@@ -189,7 +201,9 @@ object SettingsSearch {
             "Back to letters after emoji" to "back_to_letters",
             "Custom emoji font" to "custom_emoji_font",
             "Replace button icons" to "replace_icons",
-            "Restore all icons" to "restore_icons"
+            "Restore all icons" to "restore_icons",
+            "Clear recent emoji" to "clear_recent_emojis",
+            "Clear recent emojis" to "clear_recent_emojis"
         )
 
         // My words
@@ -201,7 +215,8 @@ object SettingsSearch {
             "Load a dictionary from a file" to "load_dictionary",
             "Abbreviations" to "abbreviations",
             "Shortcuts" to "shortcuts",
-            "Quick phrase" to "quick_phrase"
+            "Quick phrase" to "quick_phrase",
+            "Clear learned words" to "clear_learned_words"
         )
 
         // Power
@@ -279,6 +294,8 @@ object SettingsSearch {
 
         // Clipboard
         add(SettingsPage.CLIPBOARD,
+            "Auto-clean messy paste" to "auto_clean_messy_paste",
+            "Clean paste" to "auto_clean_messy_paste",
             "Clipboard history" to "clipboard_history",
             "How long to keep" to "clipboard_keep",
             "Number of entries" to "clipboard_entries",
@@ -316,8 +333,6 @@ object SettingsSearch {
             "Export settings" to "export_settings",
             "Import settings" to "import_settings",
             "Reset settings" to "reset_settings",
-            "Clear learned words" to "clear_learned_words",
-            "Clear recent emojis" to "clear_recent_emojis",
             "Delete all personal data" to "delete_personal_data",
             "Auto-copy to a folder" to "auto_copy_folder",
             "Save a copy now" to "save_copy_now",

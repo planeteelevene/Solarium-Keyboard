@@ -159,7 +159,9 @@ fun KeyboardRoot(
     onWindowBlur: (Int, Color, Float) -> Unit = { _, _, _ -> },
     /** Floating keyboard: its bounds in the window (only there does the window catch touches); null — ordinary, at the bottom. */
     onFloatBounds: (android.graphics.Rect?) -> Unit = {},
-    onModBounds: (android.graphics.Rect?, android.graphics.Rect?) -> Unit = { _, _ -> }
+    onModBounds: (android.graphics.Rect?, android.graphics.Rect?) -> Unit = { _, _ -> },
+    /** Window Y offset of the docked keyboard Surface top edge (below the transparent toast headroom). */
+    onKeyboardTop: (Int) -> Unit = {}
 ) {
     val prefs by KeyboardPrefs.observe()
     val raw = remember(prefs, PowerState.saver) { prefs.forPower(PowerState.saver) }
@@ -260,17 +262,37 @@ fun KeyboardRoot(
             backdrop.scale = s
             backdrop.bitmap = bmp
         }
+        val headroomDp = if (landscape) 40.dp else ActionFeedback.TOAST_HEADROOM_DP.dp
+        val toastClearanceDp = if (landscape) 8.dp else ActionFeedback.TOAST_CLEARANCE_DP.dp
+        LaunchedEffect(floating, modScreen) {
+            if (floating || modScreen != null) onKeyboardTop(0)
+        }
         CompositionLocalProvider(LocalSkin provides skin, LocalBackdrop provides backdrop) {
           ModScreenFrame(modScreen, palette, font, onModBounds, normal = {
-          FloatingFrame(floating, settings, safeEdges, palette, corner, onFloatBounds) { keyHeight ->
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
+          FloatingFrame(
+              floating, settings, safeEdges, palette, corner, onFloatBounds,
+              toastOverlay = {
+                  ActionToastOverlay(state, palette, font, settings.colorActionToast, bottomClearance = toastClearanceDp)
+              }
+          ) { keyHeight ->
+            Column(Modifier.fillMaxWidth()) {
+              if (!floating) {
+                  // Transparent non-blocking headroom above the keyboard top edge:
+                  // touches pass straight through to the app via onComputeInsets (contentTopInsets = keyboardTopPx).
+                  Box(Modifier.fillMaxWidth().height(headroomDp)) {
+                      ActionToastOverlay(state, palette, font, settings.colorActionToast, bottomClearance = toastClearanceDp)
+                  }
+              }
+              Surface(
+                modifier = Modifier.fillMaxWidth().onGloballyPositioned { coords ->
+                    if (!floating) onKeyboardTop(coords.positionInWindow().y.roundToInt().coerceAtLeast(0))
+                },
                 shape = if (floating) RectangleShape else RoundedCornerShape(topStart = corner.dp, topEnd = corner.dp),
                 // with window blur the window itself draws the background (haze over the blur)
                 // blur was requested but the system does not give it — the background is “frosted”: almost opaque rather than transparent
                 color = if (blurDp != null) Color.Transparent
                 else palette.background.copy(alpha = palette.background.alpha * if (wantBlur != null && wantBlur > 0f && !hasMedia) max(bgAlpha, 0.92f) else bgAlpha)
-            ) {
+              ) {
                 Box(
                     Modifier.fillMaxWidth().onGloballyPositioned {
                         backdrop.coords = it
@@ -321,6 +343,7 @@ fun KeyboardRoot(
                     // text enhancement: the pill with the indicator over the keyboard
                     AiGlowOverlay(state.aiBusy, state.aiDone, palette, font)
                 }
+              }
             }
           }
           }) { screen, rotated ->
@@ -344,6 +367,7 @@ internal fun FloatingFrame(
     palette: KeyPalette,
     cornerDp: Float,
     onBounds: (android.graphics.Rect?) -> Unit,
+    toastOverlay: @Composable BoxScope.() -> Unit = {},
     content: @Composable (Float) -> Unit
 ) {
     if (!enabled) {
@@ -392,6 +416,18 @@ internal fun FloatingFrame(
         }
         val shape = RoundedCornerShape(cornerDp.dp)
         val handleBg = palette.background.copy(alpha = max(palette.background.alpha, 0.94f))
+        val toastHeadroomPx = with(density) { ActionFeedback.TOAST_HEADROOM_DP.dp.toPx() }
+        Box(
+            Modifier
+                .offset {
+                    val p = place()
+                    IntOffset(p.x.roundToInt(), (p.y - toastHeadroomPx).coerceAtLeast(0f).roundToInt())
+                }
+                .width(with(density) { widthPx.toDp() })
+                .height(ActionFeedback.TOAST_HEADROOM_DP.dp)
+        ) {
+            toastOverlay()
+        }
         Column(
             Modifier
                 .offset { place().let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) } }
@@ -1139,6 +1175,7 @@ internal fun KeyGrid(
                         glide = glide,
                         actions = actions,
                         glideEnabled = glideEnabled,
+                        symbolsSwitchTapCount = state.symbolsSwitchTapCount,
                         interactive = active,
                         numberRow = isNumberRow,
                         modifier = Modifier.weight(

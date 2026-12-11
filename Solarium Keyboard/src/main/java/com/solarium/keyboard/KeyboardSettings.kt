@@ -198,6 +198,8 @@ data class KeyboardSettings(
     val colorFuncText: Int = 0,
     val colorAccent: Int = 0,
     val colorAccentText: Int = 0,
+    /** Background/accent ARGB colour for the floating action toast pill (0 = follow theme accent). */
+    val colorActionToast: Int = 0,
     val keyOpacity: Float = 1f,
     /**
      * Подложка (плашка) под клавишами. Выключено — остаются только буквы и значки, фон видно насквозь:
@@ -242,6 +244,9 @@ data class KeyboardSettings(
     /** Бирманский: ေ и ြ набираются перед согласной, как на экране, а в поле попадают в порядке Unicode. */
     val myanmarVisual: Boolean = true,
     val showSuggestions: Boolean = true,
+    val smartContractionAutocorrect: Boolean = true,
+    val backspaceUndoAutocorrect: Boolean = true,
+    val liveGrammarPills: Boolean = true,
     val inlineCalculator: Boolean = true,
     val showMicButton: Boolean = true,
     /** Что делает правая кнопка верхней панели: VOICE (микрофон), EMOJI, CLIPBOARD, TRANSLATE, GIF, UNDO, HIDE. */
@@ -306,6 +311,8 @@ data class KeyboardSettings(
     val clipboardKeep: String = "FOREVER",
     val clipboardOfferPosition: String = "ABOVE",
     val clipboardSpaceAfterPaste: Boolean = true,
+    /** Automatically tidy messy Markdown, HTML, bullet lists, and broken line wraps when pasting. */
+    val autoCleanMessyPaste: Boolean = true,
     val clipboardCompactOffer: String = "OFF",
     val clipboardPinnedTop: Boolean = true,
     val clipboardHideOnType: Boolean = false,
@@ -356,6 +363,8 @@ data class KeyboardSettings(
     val autoCorrectStrength: String = "NORMAL",   // SAFE — только уверенные исправления | NORMAL — как Gboard
     val dictAutoDownload: Boolean = true,         // скачивать словарь языка при включении
     val punctuationKeys: Boolean = true,          // «,» и «.» по бокам пробела, как в Gboard
+    /** Stay on the symbols / alternate page after typing a symbol instead of returning to letters. */
+    val keepSymbolPagesOpen: Boolean = true,
     val spaceLeftKey: String = "",                // своя клавиша слева от пробела на буквах: "" — нет
     val spaceRightKey: String = "",               // …и справа
     val systemSpellcheck: Boolean = true,         // спрашивать системную проверку правописания (Gboard, Samsung)
@@ -394,7 +403,7 @@ data class KeyboardSettings(
     val userLayouts: String = "",
     // --- эмодзи ---
     val emojiFontVersion: Long = 0L,
-    /** SYSTEM, CUSTOM (свой шрифт) или встроенный набор: twemoji, noto, blob, openmoji. */
+    /** SYSTEM, CUSTOM (свой шрифт) или встроенный набор: twemoji, google, openmoji, samsung, facebook, microsoft. */
     val emojiStyle: String = "SYSTEM",
     val emojiSizeDp: Float = 32f,
     /** После вставки эмодзи клавиатура сразу возвращается к буквам, как в Gboard. */
@@ -586,6 +595,7 @@ object KeyboardPrefs {
             colorFuncText = p.getInt("color_func_text", 0),
             colorAccent = p.getInt("color_accent", 0),
             colorAccentText = p.getInt("color_accent_text", 0),
+            colorActionToast = p.getInt("color_action_toast", 0),
             keyOpacity = p.getFloat("key_opacity", 1f).coerceIn(0.2f, 1f),
             keyBackground = p.getBoolean("key_background", true),
             bgTransparency = p.getFloat("bg_transparency", 0f).coerceIn(0f, 1f),
@@ -658,6 +668,9 @@ object KeyboardPrefs {
             windowBlurDp = p.getFloat("window_blur_dp", 32f).coerceIn(4f, 100f),
             backspaceSwipe = p.getBoolean("backspace_swipe", true),
             fastBackspaceRepeat = p.getBoolean("fast_backspace_repeat", true),
+            smartContractionAutocorrect = p.getBoolean("smart_contraction_autocorrect", true),
+            backspaceUndoAutocorrect = p.getBoolean("backspace_undo_autocorrect", true),
+            liveGrammarPills = p.getBoolean("live_grammar_pills", true),
             swipeDownHide = p.getBoolean("swipe_down_hide", true),
             enterWidth = p.getFloat("enter_width", 1f).coerceIn(1f, 1.8f),
             numberRowScale = p.getFloat("number_row_scale", 0.78f).coerceIn(0.6f, 1.1f),
@@ -667,6 +680,7 @@ object KeyboardPrefs {
             clipboardKeep = p.getString("clipboard_keep", "FOREVER") ?: "FOREVER",
             clipboardOfferPosition = p.getString("clipboard_offer_position", "ABOVE") ?: "ABOVE",
             clipboardSpaceAfterPaste = p.getBoolean("clipboard_space_after_paste", true),
+            autoCleanMessyPaste = p.getBoolean("auto_clean_messy_paste", true),
             clipboardCompactOffer = p.getString("clipboard_compact_offer", "OFF") ?: "OFF",
             clipboardPinnedTop = p.getBoolean("clipboard_pinned_top", true),
             clipboardHideOnType = p.getBoolean("clipboard_hide_on_type", false),
@@ -709,6 +723,7 @@ object KeyboardPrefs {
             autoCorrectStrength = p.getString("auto_correct_strength", "NORMAL") ?: "NORMAL",
             dictAutoDownload = p.getBoolean("dict_auto_download", true),
             punctuationKeys = p.getBoolean("punctuation_keys", true),
+            keepSymbolPagesOpen = p.getBoolean("keep_symbol_pages_open", true),
             spaceLeftKey = p.getString("space_left_key", "") ?: "",
             spaceRightKey = p.getString("space_right_key", "") ?: "",
             systemSpellcheck = p.getBoolean("system_spellcheck", true),
@@ -729,10 +744,12 @@ object KeyboardPrefs {
             toolbarOrder = p.getString("toolbar_order", "") ?: "",
             toolbarHidden = p.getString("toolbar_hidden", "") ?: "",
             editBarOrder = p.getString("edit_bar_order", "") ?: "",
-            editBarHidden = p.getString("edit_bar_hidden", "home,end") ?: "",
+            editBarHidden = p.getString("edit_bar_hidden", "home,end") ?: "home,end",
             userLayouts = p.getString("user_layouts", "") ?: "",
             emojiFontVersion = p.getLong("emoji_font_version", 0L),
-            emojiStyle = p.getString("emoji_style", null) ?: if (p.getLong("emoji_font_version", 0L) != 0L) "CUSTOM" else "SYSTEM",
+            emojiStyle = EmojiStyles.normalizeStyle(
+                p.getString("emoji_style", null) ?: if (p.getLong("emoji_font_version", 0L) != 0L) "CUSTOM" else "SYSTEM"
+            ),
             emojiSizeDp = p.getFloat("emoji_size_dp", 32f).takeIf { it.isFinite() }?.coerceIn(24f, 56f) ?: 32f,
             emojiReturnToKeyboard = p.getBoolean("emoji_return_keyboard", false),
             appLanguage = p.getString("app_language", "en") ?: "en",
@@ -766,14 +783,14 @@ object KeyboardPrefs {
         ).forEach { put(it, 'f') }
         listOf(
             "wave_count", "seed_color", "kb_seed_color", "color_background", "color_key", "color_key_text", "color_func",
-            "color_func_text", "color_accent", "color_accent_text", "font_weight", "clipboard_size"
+            "color_func_text", "color_accent", "color_accent_text", "color_action_toast", "font_weight", "clipboard_size"
         ).forEach { put(it, 'i') }
         listOf(
             "show_number_row", "show_key_borders", "key_preview", "key_background", "emoji_return_keyboard", "auto_capitalize", "auto_correct_enabled",
             "double_space_period", "haptics_enabled", "vibrate_on_release", "strong_special_keys", "sound_enabled",
             "show_hints", "show_header", "number_pad", "floating_keyboard", "liquid_glass", "glass_merge", "myanmar_visual", "show_suggestions", "inline_calculator", "enter_hold_send", "show_mic_button", "voice_auto_stop", "suggestions_full_width", "show_emoji_key", "show_globe_key", "panel_animations",
-            "backspace_swipe", "fast_backspace_repeat", "swipe_down_hide", "clipboard_history", "clipboard_space_after_paste", "clipboard_pinned_top", "clipboard_hide_on_type", "classic_settings_ui", "show_keyboard_preview", "instant_input", "glide_typing", "glide_trail", "swipe_up_hint",
-            "space_long_press", "auto_pair", "incognito", "dict_auto_download", "punctuation_keys", "smart_punctuation", "static_photo_blur", "dynamic_shadows",
+            "backspace_swipe", "fast_backspace_repeat", "swipe_down_hide", "clipboard_history", "clipboard_space_after_paste", "auto_clean_messy_paste", "clipboard_pinned_top", "clipboard_hide_on_type", "classic_settings_ui", "show_keyboard_preview", "instant_input", "glide_typing", "glide_trail", "swipe_up_hint",
+            "space_long_press", "auto_pair", "incognito", "dict_auto_download", "punctuation_keys", "keep_symbol_pages_open", "smart_punctuation", "static_photo_blur", "dynamic_shadows",
             "system_spellcheck", "edit_bar", "auto_space_punct", "auto_code_detect", "eco_mode", "eco_press", "eco_panels", "eco_blur", "eco_trail", "eco_preview", "eco_haptics", "eco_sound", "eco_suggestions", "dash_merge", "clip_screenshots", "correct_everywhere", "dynamic_zones", "ai_voice_cleanup", "tools_button", "pinned_tools", "landscape_split"
         ).forEach { put(it, 'b') }
         listOf(
@@ -828,7 +845,7 @@ object KeyboardPrefs {
     fun resetColors(context: Context) = edit(context) {
         listOf(
             "color_background", "color_key", "color_key_text", "color_func",
-            "color_func_text", "color_accent", "color_accent_text", "key_opacity", "key_background", "bg_transparency"
+            "color_func_text", "color_accent", "color_accent_text", "color_action_toast", "key_opacity", "key_background", "bg_transparency"
         ).forEach { remove(it) }
     }
 

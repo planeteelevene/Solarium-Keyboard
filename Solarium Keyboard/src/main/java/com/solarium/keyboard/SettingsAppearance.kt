@@ -365,6 +365,84 @@ internal fun ColorsPage(settings: KeyboardSettings) {
         )
         ActionItem(Icons.Rounded.RestartAlt, "Restore theme colours", "Reset the accent, manual colours and transparency", onClick = { KeyboardPrefs.resetColors(context) })
     }
+    SettingsSection("Action toast colour", keywords = listOf("toast", "action", "copied", "cut", "pasted", "undone", "colour", "color", "pill")) {
+        val themeColors = PluginRepository.skinPlugin(settings)?.skin?.forMode(keyboardIsDark(settings))?.colors
+        val fallbackAccent = themeColors?.get("accent")?.let { Color(it) } ?: auto.accent
+        val fallbackOnAccent = themeColors?.get("accentText")?.let { Color(it) } ?: auto.onAccent
+        val (previewBgArgb, previewFgArgb) = remember(settings.colorActionToast, fallbackAccent, fallbackOnAccent) {
+            ActionFeedback.resolveToastColors(settings.colorActionToast, fallbackAccent.toArgb(), fallbackOnAccent.toArgb())
+        }
+        val previewBg = Color(previewBgArgb)
+        val previewFg = Color(previewFgArgb)
+        ColorRow("Action toast colour", settings.colorActionToast, fallbackAccent) {
+            picker = ColorTarget("color_action_toast", "Action toast colour")
+        }
+        GroupItem {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        tr("Preview"),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = cs.onSurfaceVariant
+                    )
+                    Row(
+                        Modifier
+                            .shadow(4.dp, CircleShape, clip = false)
+                            .clip(CircleShape)
+                            .background(previewBg)
+                            .border(1.dp, previewFg.copy(alpha = 0.14f), CircleShape)
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Rounded.Check, null, tint = previewFg, modifier = Modifier.size(15.dp))
+                        Text(
+                            tr("Copied"),
+                            color = previewFg,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = settings.colorActionToast == 0,
+                        onClick = { KeyboardPrefs.edit(context) { putInt("color_action_toast", 0) } },
+                        label = { Text(tr("Theme accent")) },
+                        leadingIcon = if (settings.colorActionToast == 0) {
+                            { Icon(Icons.Rounded.Check, null, modifier = Modifier.size(16.dp)) }
+                        } else null
+                    )
+                    FilledTonalButton(
+                        onClick = { picker = ColorTarget("color_action_toast", "Action toast colour") },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Colorize, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(tr("Custom / HEX"))
+                    }
+                }
+                SWATCHES.chunked(6).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        row.forEach { c ->
+                            ColorDot(Color(c), settings.colorActionToast == c) {
+                                KeyboardPrefs.edit(context) { putInt("color_action_toast", c) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     picker?.let { t ->
         val current = when (t.key) {
             "seed_color" -> settings.seedColor
@@ -375,6 +453,7 @@ internal fun ColorsPage(settings: KeyboardSettings) {
             "color_func" -> settings.colorFunc
             "color_func_text" -> settings.colorFuncText
             "color_accent" -> settings.colorAccent
+            "color_action_toast" -> settings.colorActionToast
             else -> settings.colorAccentText
         }
         ColorPickerDialog(t.title, current, allowAuto = t.key != "seed_color" && t.key != "kb_seed_color", onDismiss = { picker = null }) { c ->
@@ -695,6 +774,11 @@ internal fun KeysPage(settings: KeyboardSettings, onNavigate: (SettingsPage) -> 
         ToggleItem(Icons.Rounded.MoreHoriz, "Comma and full stop on the ?123 page", "Either side of the space bar. Long-press for other marks: ; : ' \" ? ! …", settings.punctuationKeys) {
             KeyboardPrefs.edit(context) { putBoolean("punctuation_keys", it) }
         }
+        ToggleItem(
+            Icons.Rounded.PushPin, "Keep symbol pages open",
+            "Stay on the symbols or alternate page after typing a symbol instead of returning to letters",
+            settings.keepSymbolPagesOpen
+        ) { KeyboardPrefs.edit(context) { putBoolean("keep_symbol_pages_open", it) } }
         ToggleItem(Icons.Rounded.EmojiEmotions, "Emoji button", null, settings.showEmojiKey) {
             KeyboardPrefs.edit(context) { putBoolean("show_emoji_key", it) }
         }

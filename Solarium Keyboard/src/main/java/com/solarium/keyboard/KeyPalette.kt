@@ -238,10 +238,10 @@ fun rememberBackgroundBitmap(version: Long, video: Boolean = false, fileName: St
 enum class Glyph { SHIFT, CAPS, BACKSPACE, BACKSPACE_TAG, ARROW, RETURN, GLOBE, EMOJI, GRID }
 
 @Composable
-fun GlyphIcon(glyph: Glyph, color: Color, size: Dp = 24.dp) {
+fun GlyphIcon(glyph: Glyph, color: Color, size: Dp = 24.dp, modifier: Modifier = Modifier) {
     // в темах (Material, Samsung, Классика…) ⌫ — привычный «ярлычок» с крестиком; голый × остаётся у Expressive
     val g = if (glyph == Glyph.BACKSPACE && LocalSkin.current != null) Glyph.BACKSPACE_TAG else glyph
-    Canvas(Modifier.size(size).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
+    Canvas(Modifier.size(size).then(modifier).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) {
         drawGlyph(g, color)
     }
 }

@@ -82,6 +82,7 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.*
@@ -201,23 +202,60 @@ internal fun HeaderBar(
     val wordsShown = panel == ActivePanel.KEYBOARD && !tools && !showCandidates && inline == null && offer == null &&
         state.suggestions.any { !it.isEmpty }
     val sideHidden = (settings.suggestionsFullWidth && wordsShown) || isEmojiSearch
+
+    // Micro-animation triggers for header Back/Menu and Mic buttons
+    var backAnimTick by remember { mutableIntStateOf(0) }
+    val backTx = remember { Animatable(0f) }
+    val backScale = remember { Animatable(1f) }
+    val backNudgePx = with(LocalDensity.current) { -4.dp.toPx() }
+    LaunchedEffect(backAnimTick) {
+        if (backAnimTick == 0) return@LaunchedEffect
+        if (panel != ActivePanel.KEYBOARD) {
+            backTx.animateTo(backNudgePx, tween(90, easing = FastOutSlowInEasing))
+            backTx.animateTo(0f, spring(dampingRatio = 0.48f, stiffness = 520f))
+        } else {
+            backScale.animateTo(1.18f, tween(85, easing = FastOutSlowInEasing))
+            backScale.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 520f))
+        }
+    }
+
+    var micAnimTick by remember { mutableIntStateOf(0) }
+    val micPulseScale = remember { Animatable(1f) }
+    LaunchedEffect(micAnimTick) {
+        if (micAnimTick == 0) return@LaunchedEffect
+        micPulseScale.animateTo(1.22f, tween(95, easing = FastOutSlowInEasing))
+        micPulseScale.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = 480f))
+    }
+
     Row(
         modifier = Modifier.fillMaxWidth().height(headerH),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (sideHidden) 0.dp else 6.dp)
     ) {
         // the functions panel button can be removed; “back” in the panels always stays
-        if ((panel != ActivePanel.KEYBOARD || settings.toolsButton) && !sideHidden) headerButton({ actions.headerMenu() }, {
+        if ((panel != ActivePanel.KEYBOARD || settings.toolsButton) && !sideHidden) headerButton({
+            backAnimTick++
+            actions.headerMenu()
+        }, {
             // press and hold on the keyboard: by the setting — the functions panel as a row above the suggestions, or the editing panel
             if (panel == ActivePanel.KEYBOARD) {
                 if (settings.toolsLongPress == "EDIT_BAR") KeyboardPrefs.edit(context) { putBoolean("edit_bar", !settings.editBar) }
                 else KeyboardPrefs.edit(context) { putBoolean("pinned_tools", !settings.pinnedTools) }
             }
         }) {
-            if (panel != ActivePanel.KEYBOARD) {
-                SlotIcon("back", btnFg, 22.dp) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = btnFg, modifier = Modifier.size(22.dp)) }
-            } else {
-                SlotIcon("menu", btnFg, 22.dp) { GlyphIcon(Glyph.GRID, btnFg, 22.dp) }
+            Box(
+                Modifier.graphicsLayer {
+                    translationX = backTx.value
+                    scaleX = backScale.value
+                    scaleY = backScale.value
+                },
+                contentAlignment = Alignment.Center
+            ) {
+                if (panel != ActivePanel.KEYBOARD) {
+                    SlotIcon("back", btnFg, 22.dp) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, null, tint = btnFg, modifier = Modifier.size(22.dp)) }
+                } else {
+                    SlotIcon("menu", btnFg, 22.dp) { GlyphIcon(Glyph.GRID, btnFg, 22.dp) }
+                }
             }
         }
         if (compactOffer && settings.clipboardCompactOffer == "LEFT") CompactClipOffer(actions, palette, button)
@@ -288,7 +326,8 @@ internal fun HeaderBar(
         if (settings.showMicButton && !sideHidden) {
             // the right button: the microphone or another action from the settings (“Right button”)
             val act = settings.micAction
-            val onMic: () -> Unit = when (act) {
+            val micFeedbackState = rememberEditButtonFeedbackState("toolbar_mic", holdMs = 650L)
+            val onMicRaw: () -> Unit = when (act) {
                 "EMOJI" -> { { actions.togglePanel(ActivePanel.EMOJI) } }
                 "CLIPBOARD" -> { { actions.togglePanel(ActivePanel.CLIPBOARD) } }
                 "TRANSLATE" -> { { actions.togglePanel(ActivePanel.TRANSLATE) } }
@@ -298,9 +337,18 @@ internal fun HeaderBar(
                 "LANG" -> { { actions.switchLanguage() } }
                 else -> { { actions.togglePanel(ActivePanel.VOICE) } }
             }
+            val onMic: () -> Unit = {
+                micAnimTick++
+                micFeedbackState.trigger()
+                onMicRaw()
+            }
             // press and hold — Rambler: unhurried dictation, the AI removes “er”, repeats and false starts (on the microphone);
             // for other actions, press and hold is ordinary voice input, so that it is not lost altogether
-            val onRambler: () -> Unit = if (act == "VOICE") { { actions.rambler() } } else { { actions.togglePanel(ActivePanel.VOICE) } }
+            val onRambler: () -> Unit = {
+                micAnimTick++
+                micFeedbackState.trigger()
+                if (act == "VOICE") actions.rambler() else actions.togglePanel(ActivePanel.VOICE)
+            }
             val micIcon = when (act) {
                 "EMOJI" -> Icons.Rounded.EmojiEmotions
                 "CLIPBOARD" -> Icons.Rounded.ContentPaste
@@ -312,15 +360,112 @@ internal fun HeaderBar(
                 else -> Icons.Rounded.Mic
             }
             val mic: @Composable BoxScope.() -> Unit = {
-                when (act) {
-                    "VOICE" -> SlotIcon("mic", btnFg, 22.dp) { Icon(micIcon, null, tint = btnFg, modifier = Modifier.size(22.dp)) }
-                    "LANG" -> SlotIcon("globe", btnFg, 22.dp) { Icon(micIcon, null, tint = btnFg, modifier = Modifier.size(22.dp)) }
-                    else -> Icon(micIcon, null, tint = btnFg, modifier = Modifier.size(22.dp))
+                Box(
+                    Modifier.graphicsLayer {
+                        scaleX = micPulseScale.value
+                        scaleY = micPulseScale.value
+                    },
+                    contentAlignment = Alignment.Center
+                ) {
+                    val isVoiceAct = act == "VOICE"
+                    val isActive = micFeedbackState.isActive && isVoiceAct
+                    val animMs = ActionFeedback.COPY_MORPH_ANIM_MS
+                    AnimatedContent(
+                        targetState = isActive,
+                        transitionSpec = {
+                            (fadeIn(tween(animMs, easing = FastOutSlowInEasing)) +
+                                scaleIn(tween(animMs, easing = FastOutSlowInEasing), initialScale = 0.75f)) togetherWith
+                                (fadeOut(tween(animMs, easing = FastOutSlowInEasing)) +
+                                    scaleOut(tween(animMs, easing = FastOutSlowInEasing), targetScale = 0.75f))
+                        },
+                        contentAlignment = Alignment.Center,
+                        label = "micToSoundwaveMorph"
+                    ) { active ->
+                        if (active) {
+                            RhythmicSoundwaveIcon(color = btnFg, modifier = Modifier.size(22.dp))
+                        } else {
+                            when (act) {
+                                "VOICE" -> SlotIcon("mic", btnFg, 22.dp) { Icon(micIcon, null, tint = btnFg, modifier = Modifier.size(22.dp)) }
+                                "LANG" -> SlotIcon("globe", btnFg, 22.dp) { Icon(micIcon, null, tint = btnFg, modifier = Modifier.size(22.dp)) }
+                                else -> Icon(micIcon, null, tint = btnFg, modifier = Modifier.size(22.dp))
+                            }
+                        }
+                    }
                 }
             }
             if (skinButtons != null) SkinButton(skinButtons, palette, button, onMic, onRambler, mic)
             else BubblyButton(palette.accent, button, onMic, onRambler, mic)
         }
+    }
+}
+
+/** Rhythmic 3-bar animated soundwave / equalizer icon shown when voice / microphone action is tapped. */
+@Composable
+internal fun RhythmicSoundwaveIcon(
+    color: Color,
+    modifier: Modifier = Modifier,
+    barWidth: Dp = 2.5.dp,
+    gap: Dp = 3.dp
+) {
+    val transition = rememberInfiniteTransition(label = "soundwavePulse")
+    val phase1 by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(220, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "bar1"
+    )
+    val phase2 by transition.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 0.3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(260, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "bar2"
+    )
+    val phase3 by transition.animateFloat(
+        initialValue = 0.4f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "bar3"
+    )
+
+    Canvas(modifier = modifier.size(22.dp)) {
+        val w = barWidth.toPx()
+        val g = gap.toPx()
+        val totalW = 3 * w + 2 * g
+        val startX = (size.width - totalW) / 2f
+        val centerY = size.height / 2f
+        val maxH = size.height * 0.75f
+
+        val h1 = (maxH * phase1).coerceAtLeast(w)
+        val h2 = (maxH * phase2).coerceAtLeast(w)
+        val h3 = (maxH * phase3).coerceAtLeast(w)
+
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(startX, centerY - h1 / 2f),
+            size = Size(w, h1),
+            cornerRadius = CornerRadius(w / 2f, w / 2f)
+        )
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(startX + w + g, centerY - h2 / 2f),
+            size = Size(w, h2),
+            cornerRadius = CornerRadius(w / 2f, w / 2f)
+        )
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(startX + 2 * (w + g), centerY - h3 / 2f),
+            size = Size(w, h3),
+            cornerRadius = CornerRadius(w / 2f, w / 2f)
+        )
     }
 }
 
@@ -518,10 +663,12 @@ private const val OFFSCREEN_PX = 100_000
 /** Editing bar controls, ordered and hidden through the existing toolbar settings. */
 @Composable
 internal fun EditBar(state: KeyboardState, actions: KeyboardActions, settings: KeyboardSettings, palette: KeyPalette) {
+    val context = LocalContext.current
     val tint = LocalSkin.current?.buttons?.text ?: palette.onFunc
     val controls = linkedMapOf(
         "home" to Icons.Rounded.FirstPage,
         "select_all" to Icons.Rounded.SelectAll,
+        "deselect_all" to DeselectAllIcon,
         "up" to Icons.Rounded.KeyboardArrowUp,
         "left" to Icons.Rounded.KeyboardArrowLeft,
         "resize" to Icons.Rounded.CropFree,
@@ -534,20 +681,550 @@ internal fun EditBar(state: KeyboardState, actions: KeyboardActions, settings: K
         "redo" to Icons.AutoMirrored.Rounded.Redo,
         "end" to Icons.Rounded.LastPage
     )
-    val order = remember(settings.editBarOrder, settings.editBarHidden) {
+    val initialOrder = remember(settings.editBarOrder, settings.editBarHidden) {
         (settings.editBarOrderList.filter { it in controls } + controls.keys.filter { it !in settings.editBarOrderList })
             .filter { it !in settings.editBarHiddenSet }
     }
-    Row(Modifier.fillMaxWidth().height(40.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-        order.forEach { id ->
-            if (id == "resize") KeyboardHeightResizerButton(state, tint)
-            else EditButton(controls.getValue(id), id, tint, palette, actions, repeat = id in setOf("up", "left", "right", "down"))
+    var order by remember(initialOrder) { mutableStateOf(initialOrder) }
+    var dragging by remember(initialOrder) { mutableStateOf<String?>(null) }
+    var dragDx by remember(initialOrder) { mutableFloatStateOf(0f) }
+    val nudges = remember { mutableMapOf<String, Float>() }
+    var nudgeGen by remember { mutableStateOf(0) }
+    var settleTo by remember { mutableStateOf<Pair<String, Float>?>(null) }
+    var dragEndedAt by remember { mutableLongStateOf(0L) }
+    val density = LocalDensity.current
+
+    BoxWithConstraints(Modifier.fillMaxWidth().height(40.dp)) {
+        val totalWidth = maxWidth
+        val stepPx = if (order.isNotEmpty()) with(density) { totalWidth.toPx() } / order.size else 1f
+
+        Row(
+            modifier = Modifier.fillMaxSize().pointerInput(initialOrder) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val dragStarted = withTimeoutOrNull(200L) {
+                        while (true) {
+                            val e = awaitPointerEvent()
+                            if (e.changes.none { it.pressed }) return@withTimeoutOrNull false
+                            val change = e.changes.firstOrNull { it.id == down.id } ?: continue
+                            if (change.isConsumed || change.positionChange() != Offset.Zero) return@withTimeoutOrNull false
+                        }
+                        @Suppress("UNREACHABLE_CODE") false
+                    } ?: true
+                    if (!dragStarted) return@awaitEachGesture
+                    val i = (down.position.x / stepPx).toInt().coerceIn(0, order.lastIndex)
+                    dragging = order.getOrNull(i) ?: return@awaitEachGesture
+                    dragDx = 0f
+                    nudges.clear()
+                    settleTo = null
+                    actions.keyTick()
+                    try {
+                        while (true) {
+                            val e = awaitPointerEvent()
+                            val change = e.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            val amount = change.positionChange()
+                            change.consume()
+                            val id = dragging ?: break
+                            dragDx += amount.x
+                            val cur = order.indexOf(id)
+                            if (dragDx > stepPx / 2f && cur in 0 until order.lastIndex) {
+                                val neighbour = order[cur + 1]
+                                order = order.toMutableList().also { java.util.Collections.swap(it, cur, cur + 1) }
+                                dragDx -= stepPx
+                                nudges[neighbour] = stepPx
+                                nudgeGen++
+                                actions.keyTick()
+                            } else if (dragDx < -stepPx / 2f && cur > 0) {
+                                val neighbour = order[cur - 1]
+                                order = order.toMutableList().also { java.util.Collections.swap(it, cur, cur - 1) }
+                                dragDx += stepPx
+                                nudges[neighbour] = -stepPx
+                                nudgeGen++
+                                actions.keyTick()
+                            }
+                        }
+                    } finally {
+                        if (dragging != null) {
+                            val all = order + controls.keys.filter { it !in order }
+                            KeyboardPrefs.edit(context) { putString("edit_bar_order", all.joinToString(",")) }
+                            settleTo = dragging?.let { it to dragDx }
+                        }
+                        dragging = null
+                        dragDx = 0f
+                        dragEndedAt = SystemClock.uptimeMillis()
+                    }
+                }
+            },
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            order.forEach { id ->
+                key(id) {
+                    val isDrag = dragging == id
+                    val lift by animateFloatAsState(
+                        if (isDrag) 1f else 0f,
+                        spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
+                        label = "editBarLift"
+                    )
+                    val shiftX = remember(id) { Animatable(0f) }
+                    LaunchedEffect(nudgeGen) {
+                        val nudge = nudges[id] ?: return@LaunchedEffect
+                        shiftX.snapTo(nudge)
+                        shiftX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
+                    }
+                    val settleDx = settleTo?.takeIf { it.first == id }?.second ?: 0f
+                    LaunchedEffect(settleDx, isDrag) {
+                        when {
+                            isDrag -> shiftX.snapTo(0f)
+                            settleDx != 0f -> {
+                                shiftX.snapTo(settleDx)
+                                shiftX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
+                            }
+                        }
+                        if (!isDrag && settleTo?.first == id) settleTo = null
+                    }
+
+                    Box(
+                        Modifier.weight(1f).height(40.dp)
+                            .zIndex(if (isDrag) 1f else 0f)
+                            .graphicsLayer {
+                                translationX = (if (isDrag) dragDx else 0f) + shiftX.value
+                                val s = 1f + 0.12f * lift
+                                scaleX = s
+                                scaleY = s
+                            }
+                    ) {
+                        if (id == "resize") KeyboardHeightResizerButton(state, tint)
+                        else EditButton(controls.getValue(id), id, tint, palette, actions, repeat = id in setOf("up", "left", "right", "down"))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Independent per-button copy-to-tick feedback controller.
+ * Calling [trigger] switches [isCopied] to true and resets the countdown cleanly.
+ */
+@Stable
+internal class CopyFeedbackState {
+    var isCopied by mutableStateOf(false)
+        private set
+    internal var triggerCount by mutableIntStateOf(0)
+        private set
+
+    fun trigger() {
+        isCopied = true
+        triggerCount++
+    }
+
+    internal fun reset() {
+        isCopied = false
+    }
+}
+
+@Composable
+internal fun rememberCopyFeedbackState(key: Any? = Unit): CopyFeedbackState {
+    val state = remember(key) { CopyFeedbackState() }
+    LaunchedEffect(state.triggerCount) {
+        if (state.triggerCount == 0) return@LaunchedEffect
+        delay(ActionFeedback.COPY_TICK_DURATION_MS)
+        state.reset()
+    }
+    return state
+}
+
+/** Closed / snipped scissors vector icon for Cut confirmation morphing. */
+internal val ClosedCutIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ClosedCut",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(6f, 19f)
+            curveTo(4.34f, 19f, 3f, 17.66f, 3f, 16f)
+            curveTo(3f, 14.34f, 4.34f, 13f, 6f, 13f)
+            curveTo(7.17f, 13f, 8.18f, 13.67f, 8.68f, 14.64f)
+            lineTo(10.5f, 12f)
+            lineTo(8.68f, 9.36f)
+            curveTo(8.18f, 10.33f, 7.17f, 11f, 6f, 11f)
+            curveTo(4.34f, 11f, 3f, 9.66f, 3f, 8f)
+            curveTo(3f, 6.34f, 4.34f, 5f, 6f, 5f)
+            curveTo(7.48f, 5f, 8.74f, 6.07f, 8.95f, 7.5f)
+            lineTo(19.5f, 11.4f)
+            curveTo(19.9f, 11.6f, 20f, 12f, 20f, 12f)
+            curveTo(20f, 12f, 19.9f, 12.4f, 19.5f, 12.6f)
+            lineTo(8.95f, 16.5f)
+            curveTo(8.74f, 17.93f, 7.48f, 19f, 6f, 19f)
+            close()
+
+            moveTo(6f, 7f)
+            curveTo(5.45f, 7f, 5f, 7.45f, 5f, 8f)
+            curveTo(5f, 8.55f, 5.45f, 9f, 6f, 9f)
+            curveTo(6.55f, 9f, 7f, 8.55f, 7f, 8f)
+            curveTo(7f, 7.45f, 6.55f, 7f, 6f, 7f)
+            close()
+
+            moveTo(6f, 15f)
+            curveTo(5.45f, 15f, 5f, 15.45f, 5f, 16f)
+            curveTo(5f, 16.55f, 5.45f, 17f, 6f, 17f)
+            curveTo(6.55f, 17f, 7f, 16.55f, 7f, 16f)
+            curveTo(7f, 15.45f, 6.55f, 15f, 6f, 15f)
+            close()
+        }
+    }.build()
+}
+
+/** Clipboard Check vector icon for Paste confirmation morphing. */
+internal val ClipboardCheckIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ClipboardCheck",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(19f, 3f)
+            lineTo(14.82f, 3f)
+            curveTo(14.4f, 1.84f, 13.3f, 1f, 12f, 1f)
+            curveTo(10.7f, 1f, 9.6f, 1.84f, 9.18f, 3f)
+            lineTo(5f, 3f)
+            curveTo(3.9f, 3f, 3f, 3.9f, 3f, 5f)
+            lineTo(3f, 19f)
+            curveTo(3f, 20.1f, 3.9f, 21f, 5f, 21f)
+            lineTo(19f, 21f)
+            curveTo(20.1f, 21f, 21f, 20.1f, 21f, 19f)
+            lineTo(21f, 5f)
+            curveTo(21f, 3.9f, 20.1f, 3f, 19f, 3f)
+            close()
+
+            moveTo(12f, 3f)
+            curveTo(12.55f, 3f, 13f, 3.45f, 13f, 4f)
+            curveTo(13f, 4.55f, 12.55f, 5f, 12f, 5f)
+            curveTo(11.45f, 5f, 11f, 4.55f, 11f, 4f)
+            curveTo(11f, 3.45f, 11.45f, 3f, 12f, 3f)
+            close()
+
+            moveTo(10f, 17f)
+            lineTo(5.8f, 12.8f)
+            lineTo(7.2f, 11.4f)
+            lineTo(10f, 14.2f)
+            lineTo(16.8f, 7.4f)
+            lineTo(18.2f, 8.8f)
+            lineTo(10f, 17f)
+            close()
+        }
+    }.build()
+}
+
+/** Solid filled selection square vector icon for Select All confirmation morphing. */
+internal val SolidSelectAllIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "SolidSelectAll",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(3f, 5f)
+            curveTo(3f, 3.9f, 3.9f, 3f, 5f, 3f)
+            lineTo(7f, 3f)
+            lineTo(7f, 5f)
+            lineTo(5f, 5f)
+            lineTo(5f, 7f)
+            lineTo(3f, 7f)
+            close()
+
+            moveTo(17f, 3f)
+            lineTo(19f, 3f)
+            curveTo(20.1f, 3f, 21f, 3.9f, 21f, 5f)
+            lineTo(21f, 7f)
+            lineTo(19f, 7f)
+            lineTo(19f, 5f)
+            lineTo(17f, 5f)
+            close()
+
+            moveTo(19f, 17f)
+            lineTo(21f, 17f)
+            lineTo(21f, 19f)
+            curveTo(21f, 20.1f, 20.1f, 21f, 19f, 21f)
+            lineTo(17f, 21f)
+            lineTo(17f, 19f)
+            lineTo(19f, 19f)
+            close()
+
+            moveTo(5f, 19f)
+            lineTo(7f, 19f)
+            lineTo(7f, 21f)
+            lineTo(5f, 21f)
+            curveTo(3.9f, 21f, 3f, 20.1f, 3f, 19f)
+            lineTo(3f, 17f)
+            lineTo(5f, 17f)
+            close()
+
+            moveTo(7.5f, 7.5f)
+            lineTo(16.5f, 7.5f)
+            lineTo(16.5f, 16.5f)
+            lineTo(7.5f, 16.5f)
+            close()
+        }
+    }.build()
+}
+
+/** Dashed selection frame with an inward cursor/uncheck mark for Deselect All. */
+internal val DeselectAllIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "DeselectAll",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(3f, 5f)
+            curveTo(3f, 3.9f, 3.9f, 3f, 5f, 3f)
+            lineTo(7f, 3f)
+            lineTo(7f, 5f)
+            lineTo(5f, 5f)
+            lineTo(5f, 7f)
+            lineTo(3f, 7f)
+            close()
+
+            moveTo(17f, 3f)
+            lineTo(19f, 3f)
+            curveTo(20.1f, 3f, 21f, 3.9f, 21f, 5f)
+            lineTo(21f, 7f)
+            lineTo(19f, 7f)
+            lineTo(19f, 5f)
+            lineTo(17f, 5f)
+            close()
+
+            moveTo(19f, 17f)
+            lineTo(21f, 17f)
+            lineTo(21f, 19f)
+            curveTo(21f, 20.1f, 20.1f, 21f, 19f, 21f)
+            lineTo(17f, 21f)
+            lineTo(17f, 19f)
+            lineTo(19f, 19f)
+            close()
+
+            moveTo(5f, 19f)
+            lineTo(7f, 19f)
+            lineTo(7f, 21f)
+            lineTo(5f, 21f)
+            curveTo(3.9f, 21f, 3f, 20.1f, 3f, 19f)
+            lineTo(3f, 17f)
+            lineTo(5f, 17f)
+            close()
+        }
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(9f, 12f)
+            lineTo(11f, 14f)
+            lineTo(15f, 10f)
+        }
+    }.build()
+}
+
+/** Single cursor line icon for Deselect All confirmation morphing. */
+internal val SingleCursorIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "SingleCursor",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2.5f,
+            strokeLineCap = StrokeCap.Round
+        ) {
+            moveTo(12f, 5f)
+            lineTo(12f, 19f)
+            moveTo(9f, 5f)
+            lineTo(15f, 5f)
+            moveTo(9f, 19f)
+            lineTo(15f, 19f)
+        }
+    }.build()
+}
+
+/** Independent state tracking for top action bar button confirmation morphs. */
+@Stable
+internal class EditButtonFeedbackState {
+    var isActive by mutableStateOf(false)
+        private set
+    internal var triggerCount by mutableIntStateOf(0)
+        private set
+
+    fun trigger() {
+        isActive = true
+        triggerCount++
+    }
+
+    internal fun reset() {
+        isActive = false
+    }
+}
+
+@Composable
+internal fun rememberEditButtonFeedbackState(key: Any? = Unit, holdMs: Long = 650L): EditButtonFeedbackState {
+    val state = remember(key) { EditButtonFeedbackState() }
+    LaunchedEffect(state.triggerCount) {
+        if (state.triggerCount == 0) return@LaunchedEffect
+        delay(holdMs)
+        state.reset()
+    }
+    return state
+}
+
+/**
+ * Smoothly morphs between Copy and Checkmark icons using a
+ * cross-fade and subtle scale transition (~180 ms).
+ */
+@Composable
+internal fun MorphingCopyIcon(
+    copied: Boolean,
+    tint: Color,
+    copiedTint: Color = tint,
+    size: Dp = 21.dp,
+    contentDescription: String? = tr("Copy")
+) {
+    val animMs = ActionFeedback.COPY_MORPH_ANIM_MS
+    AnimatedContent(
+        targetState = copied,
+        transitionSpec = {
+            (fadeIn(tween(animMs, easing = FastOutSlowInEasing)) +
+                scaleIn(tween(animMs, easing = FastOutSlowInEasing), initialScale = 0.72f)) togetherWith
+                (fadeOut(tween(animMs, easing = FastOutSlowInEasing)) +
+                    scaleOut(tween(animMs, easing = FastOutSlowInEasing), targetScale = 0.72f))
+        },
+        contentAlignment = Alignment.Center,
+        label = "copyToTickMorph"
+    ) { isTick ->
+        Icon(
+            imageVector = if (isTick) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+            contentDescription = if (isTick) tr("Copied") else contentDescription,
+            tint = if (isTick) copiedTint else tint,
+            modifier = Modifier.size(size)
+        )
+    }
+}
+
+/**
+ * Lightweight, non-blocking borderless floating pill overlay rendered in the dedicated transparent headroom
+ * above the keyboard's toolbar and top key row.
+ * Rapid consecutive taps immediately update the message and reset the timer cleanly.
+ * Stationary pop-in-place animation (scaleIn(initialScale = 0.82f) + fadeIn(tween(110)) paired with fadeOut(tween(90)),
+ * anchored in the exact same centred position) so each new toast pops directly on top of the previous one cleanly with zero sliding.
+ */
+@Composable
+internal fun BoxScope.ActionToastOverlay(
+    state: KeyboardState,
+    palette: KeyPalette,
+    font: FontFamily,
+    customColorArgb: Int = 0,
+    bottomClearance: Dp = ActionFeedback.TOAST_CLEARANCE_DP.dp
+) {
+    val toast = state.actionToast
+
+    LaunchedEffect(toast?.id) {
+        val active = toast ?: return@LaunchedEffect
+        delay(ActionFeedback.TOAST_DURATION_MS)
+        state.dismissActionToast(active.id)
+    }
+
+    val (bgArgb, fgArgb) = remember(customColorArgb, palette.accent, palette.onAccent) {
+        ActionFeedback.resolveToastColors(customColorArgb, palette.accent.toArgb(), palette.onAccent.toArgb())
+    }
+    val pillBg = Color(bgArgb)
+    val pillFg = Color(fgArgb)
+
+    AnimatedVisibility(
+        visible = toast != null,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = bottomClearance)
+            .zIndex(20f),
+        enter = scaleIn(initialScale = 0.82f) + fadeIn(tween(110)),
+        exit = fadeOut(tween(90))
+    ) {
+        AnimatedContent(
+            targetState = toast,
+            transitionSpec = {
+                (scaleIn(initialScale = 0.82f) + fadeIn(tween(110))) togetherWith fadeOut(tween(90))
+            },
+            contentAlignment = Alignment.Center,
+            label = "actionToastOverlayPopInPlace"
+        ) { activeToast ->
+            if (activeToast != null) {
+                val icon = when (activeToast.message) {
+                    ActionFeedback.MSG_UNDONE -> Icons.AutoMirrored.Rounded.Undo
+                    ActionFeedback.MSG_REDONE -> Icons.AutoMirrored.Rounded.Redo
+                    ActionFeedback.MSG_PASTED -> Icons.Rounded.ContentPaste
+                    ActionFeedback.MSG_COPIED -> Icons.Rounded.Check
+                    ActionFeedback.MSG_CUT -> Icons.Rounded.ContentCut
+                    ActionFeedback.MSG_ALL_SELECTED -> Icons.Rounded.SelectAll
+                    ActionFeedback.MSG_DESELECTED -> DeselectAllIcon
+                    ActionFeedback.MSG_CURSOR_LEFT -> Icons.AutoMirrored.Rounded.KeyboardArrowLeft
+                    ActionFeedback.MSG_CURSOR_RIGHT -> Icons.AutoMirrored.Rounded.KeyboardArrowRight
+                    ActionFeedback.MSG_CURSOR_UP -> Icons.Rounded.KeyboardArrowUp
+                    ActionFeedback.MSG_CURSOR_DOWN -> Icons.Rounded.KeyboardArrowDown
+                    ActionFeedback.MSG_HOME -> Icons.Rounded.FirstPage
+                    ActionFeedback.MSG_END -> Icons.Rounded.LastPage
+                    ActionFeedback.MSG_RESIZE -> Icons.Rounded.CropFree
+                    ActionFeedback.MSG_FIX_LAYOUT -> Icons.Rounded.TextFormat
+                    ActionFeedback.MSG_ONE_HANDED -> Icons.Rounded.StayCurrentPortrait
+                    ActionFeedback.MSG_FLOATING -> Icons.Rounded.OpenInNew
+                    ActionFeedback.MSG_INCOGNITO -> Icons.Rounded.VisibilityOff
+                    ActionFeedback.MSG_HIDE -> Icons.Rounded.KeyboardHide
+                    else -> null
+                }
+                Row(
+                    modifier = Modifier
+                        .shadow(6.dp, CircleShape, clip = false)
+                        .clip(CircleShape)
+                        .background(pillBg)
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (icon != null) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = pillFg,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                    Text(
+                        text = tr(activeToast.message),
+                        color = pillFg,
+                        fontFamily = font,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun RowScope.EditButton(
+private fun EditButton(
     icon: ImageVector,
     id: String,
     tint: Color,
@@ -557,17 +1234,178 @@ private fun RowScope.EditButton(
     selected: Boolean = false
 ) {
     val cActions by rememberUpdatedState(actions)
+    val isActionWithFeedback = id in setOf("copy", "cut", "paste", "undo", "redo", "select_all", "deselect_all", "left", "right", "up", "down", "home", "end", "resize")
+    val feedbackState = if (isActionWithFeedback) rememberEditButtonFeedbackState(id, holdMs = 650L) else null
     var down by remember { mutableStateOf(false) }
+
+    val pressScale by animateFloatAsState(
+        targetValue = if (down) 0.86f else 1f,
+        animationSpec = spring(dampingRatio = 0.48f, stiffness = 600f),
+        label = "editPressScale"
+    )
+    val animScale = remember(id) { Animatable(1f) }
+    val animRotation = remember(id) { Animatable(0f) }
+    val animTx = remember(id) { Animatable(0f) }
+    val animTy = remember(id) { Animatable(0f) }
+    val highlightAlpha = remember(id) { Animatable(0f) }
+    val density = LocalDensity.current
+
+    val triggerCount = feedbackState?.triggerCount ?: 0
+    LaunchedEffect(triggerCount) {
+        if (triggerCount == 0) return@LaunchedEffect
+        val dpPx = density.density
+        when (id) {
+            "cut" -> {
+                val s = launch {
+                    animScale.animateTo(1.18f, tween(70, easing = FastOutSlowInEasing))
+                    animScale.animateTo(1f, spring(dampingRatio = 0.52f, stiffness = 550f))
+                }
+                val r = launch {
+                    animRotation.snapTo(-25f)
+                    animRotation.animateTo(0f, spring(dampingRatio = 0.48f, stiffness = 520f))
+                }
+                val h = launch {
+                    highlightAlpha.snapTo(1f)
+                    highlightAlpha.animateTo(0f, tween(300))
+                }
+                s.join(); r.join(); h.join()
+            }
+            "undo" -> {
+                val r = launch {
+                    animRotation.snapTo(-180f)
+                    animRotation.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
+                }
+                val s = launch {
+                    animScale.animateTo(1.12f, tween(130))
+                    animScale.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 500f))
+                }
+                val h = launch {
+                    highlightAlpha.snapTo(1f)
+                    highlightAlpha.animateTo(0f, tween(400))
+                }
+                r.join(); s.join(); h.join()
+            }
+            "redo" -> {
+                val r = launch {
+                    animRotation.snapTo(180f)
+                    animRotation.animateTo(0f, tween(260, easing = FastOutSlowInEasing))
+                }
+                val s = launch {
+                    animScale.animateTo(1.12f, tween(130))
+                    animScale.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 500f))
+                }
+                val h = launch {
+                    highlightAlpha.snapTo(1f)
+                    highlightAlpha.animateTo(0f, tween(400))
+                }
+                r.join(); s.join(); h.join()
+            }
+            "paste" -> {
+                val y = launch {
+                    animTy.animateTo(4.5f * dpPx, tween(75, easing = FastOutSlowInEasing))
+                    animTy.animateTo(0f, spring(dampingRatio = 0.48f, stiffness = 580f))
+                }
+                val s = launch {
+                    animScale.animateTo(0.86f, tween(75, easing = FastOutSlowInEasing))
+                    animScale.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 580f))
+                }
+                y.join(); s.join()
+            }
+            "select_all" -> {
+                animScale.animateTo(1.24f, tween(85, easing = FastOutSlowInEasing))
+                animScale.animateTo(1f, spring(dampingRatio = 0.48f, stiffness = 520f))
+            }
+            "deselect_all" -> {
+                animScale.animateTo(0.80f, tween(85, easing = FastOutSlowInEasing))
+                animScale.animateTo(1f, spring(dampingRatio = 0.48f, stiffness = 520f))
+            }
+            "copy" -> {
+                animScale.animateTo(1.15f, tween(80, easing = FastOutSlowInEasing))
+                animScale.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 550f))
+            }
+            "left" -> {
+                val x = launch {
+                    animTx.animateTo(-4f * dpPx, tween(75, easing = FastOutSlowInEasing))
+                    animTx.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 550f))
+                }
+                val s = launch {
+                    animScale.animateTo(1.15f, tween(75, easing = FastOutSlowInEasing))
+                    animScale.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 550f))
+                }
+                x.join(); s.join()
+            }
+            "right" -> {
+                val x = launch {
+                    animTx.animateTo(4f * dpPx, tween(75, easing = FastOutSlowInEasing))
+                    animTx.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 550f))
+                }
+                val s = launch {
+                    animScale.animateTo(1.15f, tween(75, easing = FastOutSlowInEasing))
+                    animScale.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 550f))
+                }
+                x.join(); s.join()
+            }
+            "home" -> {
+                val x = launch {
+                    animTx.animateTo(-6f * dpPx, tween(85, easing = FastOutSlowInEasing))
+                    animTx.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 550f))
+                }
+                val s = launch {
+                    animScale.animateTo(1.18f, tween(85, easing = FastOutSlowInEasing))
+                    animScale.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 550f))
+                }
+                x.join(); s.join()
+            }
+            "end" -> {
+                val x = launch {
+                    animTx.animateTo(6f * dpPx, tween(85, easing = FastOutSlowInEasing))
+                    animTx.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 550f))
+                }
+                val s = launch {
+                    animScale.animateTo(1.18f, tween(85, easing = FastOutSlowInEasing))
+                    animScale.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 550f))
+                }
+                x.join(); s.join()
+            }
+            "up" -> {
+                val y = launch {
+                    animTy.animateTo(-4f * dpPx, tween(80, easing = FastOutSlowInEasing))
+                    animTy.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 550f))
+                }
+                val s = launch {
+                    animScale.animateTo(1.15f, tween(80, easing = FastOutSlowInEasing))
+                    animScale.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 550f))
+                }
+                y.join(); s.join()
+            }
+            "down" -> {
+                val y = launch {
+                    animTy.animateTo(4f * dpPx, tween(80, easing = FastOutSlowInEasing))
+                    animTy.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 550f))
+                }
+                val s = launch {
+                    animScale.animateTo(1.15f, tween(80, easing = FastOutSlowInEasing))
+                    animScale.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 550f))
+                }
+                y.join(); s.join()
+            }
+            "resize" -> {
+                animScale.animateTo(1.22f, tween(85, easing = FastOutSlowInEasing))
+                animScale.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 520f))
+            }
+        }
+    }
+
     Box(
-        Modifier.weight(1f).height(40.dp)
+        Modifier.fillMaxSize()
             .pointerInput(id, repeat) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
                     down = true
+                    feedbackState?.trigger()
                     cActions.editKey(id)
                     try {
                         if (repeat) {
-                            // press and hold the arrow — the cursor keeps moving, faster and faster
                             var delayMs = 380L
                             while (true) {
                                 val up = withTimeoutOrNull(delayMs) { waitForUpOrCancellation() }
@@ -584,28 +1422,103 @@ private fun RowScope.EditButton(
             },
         contentAlignment = Alignment.Center
     ) {
+        val isActive = feedbackState?.isActive == true
+        val circleBg = when {
+            selected -> palette.accent
+            isActive -> palette.accent.copy(alpha = 0.16f)
+            down -> tint.copy(alpha = 0.14f)
+            else -> Color.Transparent
+        }
+        val activeTint = if (selected) palette.onAccent else if (isActive) palette.accent else tint
+        val activeRingAlpha = highlightAlpha.value
+
         Box(
-            Modifier.size(34.dp).clip(CircleShape)
-                .background(if (selected) palette.accent else if (down) tint.copy(alpha = 0.14f) else Color.Transparent),
+            Modifier.size(34.dp)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .clip(CircleShape)
+                .background(circleBg)
+                .then(
+                    if (activeRingAlpha > 0.01f) {
+                        Modifier.border(1.5.dp, palette.accent.copy(alpha = 0.6f * activeRingAlpha), CircleShape)
+                    } else Modifier
+                ),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, null, tint = if (selected) palette.onAccent else tint, modifier = Modifier.size(21.dp))
+            val animMs = ActionFeedback.COPY_MORPH_ANIM_MS
+            val (currentIcon, isMorphed) = when (id) {
+                "copy" -> (if (isActive) Icons.Rounded.Check else icon) to isActive
+                "cut" -> (if (isActive) ClosedCutIcon else icon) to isActive
+                "paste" -> (if (isActive) ClipboardCheckIcon else icon) to isActive
+                "undo" -> icon to isActive
+                "redo" -> icon to isActive
+                "select_all" -> (if (isActive) SolidSelectAllIcon else icon) to isActive
+                "deselect_all" -> (if (isActive) SingleCursorIcon else icon) to isActive
+                "left" -> (if (isActive) Icons.Rounded.FirstPage else icon) to isActive
+                "right" -> (if (isActive) Icons.Rounded.LastPage else icon) to isActive
+                "home" -> (if (isActive) Icons.Rounded.FirstPage else icon) to isActive
+                "end" -> (if (isActive) Icons.Rounded.LastPage else icon) to isActive
+                else -> icon to false
+            }
+
+            AnimatedContent(
+                targetState = isMorphed to currentIcon,
+                transitionSpec = {
+                    (fadeIn(tween(animMs, easing = FastOutSlowInEasing)) +
+                        scaleIn(tween(animMs, easing = FastOutSlowInEasing), initialScale = 0.72f)) togetherWith
+                        (fadeOut(tween(animMs, easing = FastOutSlowInEasing)) +
+                            scaleOut(tween(animMs, easing = FastOutSlowInEasing), targetScale = 0.72f))
+                },
+                contentAlignment = Alignment.Center,
+                label = "editButtonMorph"
+            ) { (_, targetIcon) ->
+                Icon(
+                    targetIcon,
+                    contentDescription = null,
+                    tint = activeTint,
+                    modifier = Modifier
+                        .size(21.dp)
+                        .graphicsLayer {
+                            scaleX = animScale.value
+                            scaleY = animScale.value
+                            rotationZ = animRotation.value
+                            translationX = animTx.value
+                            translationY = animTy.value
+                        }
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun RowScope.KeyboardHeightResizerButton(
+private fun KeyboardHeightResizerButton(
     state: KeyboardState,
     tint: Color
 ) {
     val active = state.keyboardResizeMode
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        if (pressed) 0.86f else 1f,
+        spring(dampingRatio = 0.48f, stiffness = 600f),
+        label = "resizeBtnScale"
+    )
     Box(
-        Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(12.dp))
+        Modifier.fillMaxSize()
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(12.dp))
             .background(if (active) tint.copy(alpha = 0.18f) else Color.Transparent)
             .clickable(
+                interactionSource = interaction,
+                indication = null,
                 onClickLabel = if (active) "Turn keyboard resize mode off" else "Turn keyboard resize mode on"
-            ) { state.keyboardResizeMode = !state.keyboardResizeMode },
+            ) {
+                state.keyboardResizeMode = !state.keyboardResizeMode
+                state.showActionToast(ActionFeedback.MSG_RESIZE)
+            },
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -659,13 +1572,20 @@ internal fun PlainSuggestionStrip(chips: List<SuggestionChipModel>, actions: Key
             if (i > 0) Box(Modifier.width(1.dp).height(20.dp).background(fg.copy(alpha = 0.18f)))
             val interaction = remember { MutableInteractionSource() }
             val down by interaction.collectIsPressedAsState()
+            val isGrammarPill = chip.isGrammar
+            val chipBg = when {
+                isGrammarPill -> MaterialTheme.colorScheme.tertiaryContainer
+                down -> fg.copy(alpha = 0.1f)
+                else -> Color.Transparent
+            }
+            val chipFg = if (isGrammarPill) MaterialTheme.colorScheme.onTertiaryContainer else if (primary) primaryFg else fg.copy(alpha = 0.82f)
             Box(
                 modifier = Modifier
                     .weight(chipWeight(chip))
                     .fillMaxHeight()
                     .padding(vertical = 2.dp)
                     .clip(CircleShape)
-                    .background(if (down) fg.copy(alpha = 0.1f) else Color.Transparent)
+                    .background(chipBg)
                     .combinedClickable(
                         interactionSource = interaction,
                         indication = null,
@@ -678,10 +1598,10 @@ internal fun PlainSuggestionStrip(chips: List<SuggestionChipModel>, actions: Key
                 if (!chip.isEmpty) {
                     FitText(
                         text = chip.displayText,
-                        color = if (primary) primaryFg else fg.copy(alpha = 0.82f),
+                        color = chipFg,
                         font = font,
                         maxSize = 16f,
-                        weight = if (primary) FontWeight.Bold else FontWeight.Normal
+                        weight = if (primary || isGrammarPill) FontWeight.Bold else FontWeight.Normal
                     )
                 }
             }
@@ -748,11 +1668,12 @@ object Toolbar {
 
     /** The stored order; new buttons are placed next to their default neighbours. */
     fun arrange(available: List<String>, order: List<String>, hidden: Set<String>, includeHidden: Boolean = false): List<String> {
+        val filteredAvailable = available.filter { it != "select_all" && it != "deselect_all" }
         val result = ArrayList<String>()
-        for (id in order) if (id in available && id !in result) result += id
-        available.forEachIndexed { i, id ->
+        for (id in order) if (id in filteredAvailable && id !in result) result += id
+        filteredAvailable.forEachIndexed { i, id ->
             if (id in result) return@forEachIndexed
-            val prev = available.subList(0, i).lastOrNull { it in result }
+            val prev = filteredAvailable.subList(0, i).lastOrNull { it in result }
             result.add(if (prev == null) 0 else result.indexOf(prev) + 1, id)
         }
         return if (includeHidden) result else result.filter { it !in hidden }
@@ -805,14 +1726,25 @@ internal fun ToolbarPill(state: KeyboardState, actions: KeyboardActions, setting
             id == "gif" -> actions.togglePanel(ActivePanel.GIF)
             id == "clipboard" -> actions.togglePanel(ActivePanel.CLIPBOARD)
             id == "emoji" -> actions.togglePanel(ActivePanel.EMOJI)
-            id == "one_handed" -> KeyboardPrefs.edit(context) { putString("one_handed", if (settings.oneHanded == "OFF") "RIGHT" else "OFF") }
-            id == "floating" -> KeyboardPrefs.edit(context) { putBoolean("floating_keyboard", !settings.floating) }
+            id == "select_all" -> actions.editKey("select_all")
+            id == "deselect_all" -> actions.editKey("deselect_all")
+            id == "one_handed" -> {
+                KeyboardPrefs.edit(context) { putString("one_handed", if (settings.oneHanded == "OFF") "RIGHT" else "OFF") }
+                state.showActionToast(ActionFeedback.MSG_ONE_HANDED)
+            }
+            id == "floating" -> {
+                KeyboardPrefs.edit(context) { putBoolean("floating_keyboard", !settings.floating) }
+                state.showActionToast(ActionFeedback.MSG_FLOATING)
+            }
             id == "incognito" -> {
                 KeyboardPrefs.edit(context) { putBoolean("incognito", !settings.incognito) }
-                Toast.makeText(context, tr(if (settings.incognito) "Incognito is off" else "Incognito: words and the clipboard are not remembered"), Toast.LENGTH_SHORT).show()
+                state.showActionToast(ActionFeedback.MSG_INCOGNITO)
             }
             id == "settings" -> actions.openSettings()
-            id == "hide" -> actions.hideKeyboard()
+            id == "hide" -> {
+                actions.hideKeyboard()
+                state.showActionToast(ActionFeedback.MSG_HIDE)
+            }
             id.startsWith("pin:") -> {
                 val rest = id.removePrefix("pin:")
                 actions.runPluginAction(rest.substringBeforeLast('#'), rest.substringAfterLast('#').toIntOrNull() ?: return)
@@ -829,7 +1761,7 @@ internal fun ToolbarPill(state: KeyboardState, actions: KeyboardActions, setting
         val minWidth = maxWidth
         Row(
                 // few buttons — they sit centred; many — the row scrolls
-                modifier = Modifier.fillMaxHeight().horizontalScroll(rememberScrollState()).widthIn(min = minWidth).padding(horizontal = 4.dp)
+                modifier = Modifier.fillMaxHeight().horizontalScroll(rememberScrollState(), enabled = dragging == null).widthIn(min = minWidth).padding(horizontal = 4.dp)
                     .pointerInput(ids, toolbarLayout) {
                         if (toolbarLayout != null) return@pointerInput
                         // rearranging starts right away: a short hold (200 ms) lifts the button instead of a long press.
@@ -918,7 +1850,7 @@ internal fun ToolbarPill(state: KeyboardState, actions: KeyboardActions, setting
                 // the lift: a slight enlargement and a growing shadow, springy, at the moment the long press fires
                 val lift by animateFloatAsState(
                     if (isDrag) 1f else 0f,
-                    spring(dampingRatio = 0.6f, stiffness = 500f),
+                    spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow),
                     label = "toolLift"
                 )
                 val shiftX = remember(id) { Animatable(0f) }
@@ -926,7 +1858,7 @@ internal fun ToolbarPill(state: KeyboardState, actions: KeyboardActions, setting
                 LaunchedEffect(nudgeGen) {
                     val nudge = nudges[id] ?: return@LaunchedEffect
                     shiftX.snapTo(nudge)
-                    shiftX.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 500f))
+                    shiftX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
                 }
                 // after release the lifted button travels to its slot under a spring
                 val settleDx = settleTo?.takeIf { it.first == id }?.second ?: 0f
@@ -935,7 +1867,7 @@ internal fun ToolbarPill(state: KeyboardState, actions: KeyboardActions, setting
                         isDrag -> shiftX.snapTo(0f)
                         settleDx != 0f -> {
                             shiftX.snapTo(settleDx)
-                            shiftX.animateTo(0f, spring(dampingRatio = 0.8f, stiffness = 400f))
+                            shiftX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow))
                         }
                     }
                     if (!isDrag && settleTo?.first == id) settleTo = null
@@ -966,15 +1898,139 @@ internal fun ToolbarPill(state: KeyboardState, actions: KeyboardActions, setting
 @Composable
 internal fun ToolButton(def: ToolDef, selected: Boolean, palette: KeyPalette, tint: Color, onClick: () -> Unit) {
     val color by animateColorAsState(if (selected) palette.onAccent else tint, tween(160), label = "toolFg")
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.84f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 560f),
+        label = "toolPressScale"
+    )
+    var tapTick by remember(def.id) { mutableIntStateOf(0) }
+    val iconScaleX = remember(def.id) { Animatable(1f) }
+    val iconScaleY = remember(def.id) { Animatable(1f) }
+    val iconRotation = remember(def.id) { Animatable(0f) }
+    val iconTy = remember(def.id) { Animatable(0f) }
+    val density = LocalDensity.current
+
+    LaunchedEffect(tapTick) {
+        if (tapTick == 0) return@LaunchedEffect
+        val dpPx = density.density
+        when (def.id) {
+            "emoji" -> {
+                // Upward pop-and-wiggle (scale 1.22f, ±12° tilt -> 0°)
+                val up = launch {
+                    iconScaleX.animateTo(1.22f, tween(90, easing = FastOutSlowInEasing))
+                }
+                val upY = launch {
+                    iconScaleY.animateTo(1.22f, tween(90, easing = FastOutSlowInEasing))
+                }
+                val w1 = launch {
+                    iconRotation.animateTo(-12f, tween(70, easing = FastOutSlowInEasing))
+                    iconRotation.animateTo(12f, tween(85, easing = FastOutSlowInEasing))
+                    iconRotation.animateTo(0f, spring(dampingRatio = 0.48f, stiffness = 520f))
+                }
+                up.join(); upY.join()
+                launch { iconScaleX.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 520f)) }
+                launch { iconScaleY.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 520f)) }
+                w1.join()
+            }
+            "clipboard" -> {
+                // Document-flip tilt (rotationZ 12°, translationY -3dp -> 0dp)
+                val r = launch { iconRotation.animateTo(12f, tween(95, easing = FastOutSlowInEasing)) }
+                val y = launch { iconTy.animateTo(-3f * dpPx, tween(95, easing = FastOutSlowInEasing)) }
+                r.join(); y.join()
+                launch { iconRotation.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 520f)) }
+                launch { iconTy.animateTo(0f, spring(dampingRatio = 0.5f, stiffness = 520f)) }
+            }
+            "plugins" -> {
+                // Puzzle-snap twist (rotationZ -15° -> +10° -> 0°, scale 1.18f pop)
+                val sx = launch { iconScaleX.animateTo(1.18f, tween(95, easing = FastOutSlowInEasing)) }
+                val sy = launch { iconScaleY.animateTo(1.18f, tween(95, easing = FastOutSlowInEasing)) }
+                val rot = launch {
+                    iconRotation.animateTo(-15f, tween(80, easing = FastOutSlowInEasing))
+                    iconRotation.animateTo(10f, tween(85, easing = FastOutSlowInEasing))
+                    iconRotation.animateTo(0f, spring(dampingRatio = 0.48f, stiffness = 520f))
+                }
+                sx.join(); sy.join()
+                launch { iconScaleX.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 500f)) }
+                launch { iconScaleY.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 500f)) }
+                rot.join()
+            }
+            "translate" -> {
+                // Horizontal card-flip/swap pulse (scaleX 0.75f -> 1.15f -> 1.0f)
+                iconScaleX.animateTo(0.75f, tween(85, easing = FastOutSlowInEasing))
+                iconScaleX.animateTo(1.15f, tween(90, easing = FastOutSlowInEasing))
+                iconScaleX.animateTo(1f, spring(dampingRatio = 0.52f, stiffness = 520f))
+            }
+            "gif" -> {
+                // Kinetic badge bounce (scale 1.22f, -6° tilt -> 0°)
+                val sx = launch { iconScaleX.animateTo(1.22f, tween(95, easing = FastOutSlowInEasing)) }
+                val sy = launch { iconScaleY.animateTo(1.22f, tween(95, easing = FastOutSlowInEasing)) }
+                val r = launch { iconRotation.animateTo(-6f, tween(95, easing = FastOutSlowInEasing)) }
+                sx.join(); sy.join(); r.join()
+                launch { iconScaleX.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 500f)) }
+                launch { iconScaleY.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 500f)) }
+                launch { iconRotation.animateTo(0f, spring(dampingRatio = 0.48f, stiffness = 500f)) }
+            }
+            "ai_fix" -> {
+                // Magical wand flick (rotationZ -22° -> +14° -> 0°, scale 1.24f pop)
+                val sx = launch { iconScaleX.animateTo(1.24f, tween(95, easing = FastOutSlowInEasing)) }
+                val sy = launch { iconScaleY.animateTo(1.24f, tween(95, easing = FastOutSlowInEasing)) }
+                val rot = launch {
+                    iconRotation.animateTo(-22f, tween(85, easing = FastOutSlowInEasing))
+                    iconRotation.animateTo(14f, tween(90, easing = FastOutSlowInEasing))
+                    iconRotation.animateTo(0f, spring(dampingRatio = 0.46f, stiffness = 500f))
+                }
+                sx.join(); sy.join()
+                launch { iconScaleX.animateTo(1f, spring(dampingRatio = 0.48f, stiffness = 480f)) }
+                launch { iconScaleY.animateTo(1f, spring(dampingRatio = 0.48f, stiffness = 480f)) }
+                rot.join()
+            }
+            "settings" -> {
+                // Smooth mechanical gear turn (+60° cumulative spring ease)
+                iconRotation.animateTo(
+                    iconRotation.value + 60f,
+                    spring(dampingRatio = 0.62f, stiffness = 340f)
+                )
+            }
+            else -> {
+                val sx = launch { iconScaleX.animateTo(1.18f, tween(85, easing = FastOutSlowInEasing)) }
+                val sy = launch { iconScaleY.animateTo(1.18f, tween(85, easing = FastOutSlowInEasing)) }
+                sx.join(); sy.join()
+                launch { iconScaleX.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 520f)) }
+                launch { iconScaleY.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 520f)) }
+            }
+        }
+    }
+
     Box(
-        modifier = Modifier.toolHighlight(selected, palette.accent).clickable(onClick = onClick),
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .toolHighlight(selected, palette.accent)
+            .clickable(interactionSource = interaction, indication = null) {
+                tapTick++
+                onClick()
+            },
         contentAlignment = Alignment.Center
     ) {
-        val slot = def.slot
-        when {
-            slot != null && def.icon != null -> SlotIcon(slot, color, 20.dp) { Icon(def.icon, def.title, tint = color, modifier = Modifier.size(20.dp)) }
-            def.spec != null -> SpecIcon(def.spec, color, 20.dp)
-            def.icon != null -> Icon(def.icon, def.title, tint = color, modifier = Modifier.size(20.dp))
+        Box(
+            Modifier.graphicsLayer {
+                scaleX = iconScaleX.value
+                scaleY = iconScaleY.value
+                rotationZ = iconRotation.value
+                translationY = iconTy.value
+            },
+            contentAlignment = Alignment.Center
+        ) {
+            val slot = def.slot
+            when {
+                slot != null && def.icon != null -> SlotIcon(slot, color, 20.dp) { Icon(def.icon, def.title, tint = color, modifier = Modifier.size(20.dp)) }
+                def.spec != null -> SpecIcon(def.spec, color, 20.dp)
+                def.icon != null -> Icon(def.icon, def.title, tint = color, modifier = Modifier.size(20.dp))
+            }
         }
     }
 }
@@ -982,8 +2038,18 @@ internal fun ToolButton(def: ToolDef, selected: Boolean, palette: KeyPalette, ti
 @Composable
 internal fun ToolIcon(icon: ImageVector, selected: Boolean, palette: KeyPalette, tint: Color = palette.onFunc, onClick: () -> Unit) {
     val color by animateColorAsState(if (selected) palette.onAccent else tint, tween(160), label = "toolFg")
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        if (pressed) 0.84f else 1f,
+        spring(dampingRatio = 0.45f, stiffness = 560f),
+        label = "toolIconScale"
+    )
     Box(
-        modifier = Modifier.toolHighlight(selected, palette.accent).clickable(onClick = onClick),
+        modifier = Modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .toolHighlight(selected, palette.accent)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, null, tint = color, modifier = Modifier.size(20.dp))

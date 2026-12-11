@@ -34,7 +34,8 @@ internal fun CustomAiItems(settings: KeyboardSettings) {
     val context = LocalContext.current
     // null — the dialogue is closed; an empty id — a new service
     var editing by remember { mutableStateOf<CustomAi?>(null) }
-    settings.aiCustom.forEach { c ->
+    val total = settings.aiCustom.size + 1
+    settings.aiCustom.forEachIndexed { idx, c ->
         val selected = settings.aiProvider == "CUSTOM:${c.id}"
         ActionItem(
             Icons.Rounded.Hub, c.title,
@@ -44,12 +45,14 @@ internal fun CustomAiItems(settings: KeyboardSettings) {
                 if (c.key.isBlank()) tr("no key") else null,
                 if (selected) tr("selected") else null
             ).filterNotNull().joinToString(" · "),
+            shape = groupCardShape(idx, total),
             onClick = { editing = c }
         )
     }
     ActionItem(
         Icons.Rounded.AddCircle, "Add an own service",
         "DeepSeek, Mistral, xAI, Ollama, LM Studio or any API like OpenAI's or Anthropic's",
+        shape = groupCardShape(settings.aiCustom.size, total),
         onClick = { editing = CustomAi("", "", "") }
     )
     editing?.let { e ->

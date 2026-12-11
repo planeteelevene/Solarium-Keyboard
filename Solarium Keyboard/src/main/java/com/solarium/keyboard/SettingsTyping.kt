@@ -279,6 +279,21 @@ internal fun TypingPage(settings: KeyboardSettings, part: SettingsPage) {
             KeyboardPrefs.edit(context) { putBoolean("auto_correct_enabled", it) }
         }
         ToggleItem(
+            Icons.Rounded.AutoFixHigh, "Smart contraction autocorrect",
+            "Auto-insert missing apostrophes on space: dont -> don't, im -> I'm, werent -> weren't",
+            settings.smartContractionAutocorrect
+        ) { v -> KeyboardPrefs.edit(context) { putBoolean("smart_contraction_autocorrect", v) } }
+        ToggleItem(
+            Icons.AutoMirrored.Rounded.Undo, "Backspace to undo autocorrect",
+            "Tapping backspace immediately after an auto-fix restores what you typed",
+            settings.backspaceUndoAutocorrect
+        ) { v -> KeyboardPrefs.edit(context) { putBoolean("backspace_undo_autocorrect", v) } }
+        ToggleItem(
+            Icons.Rounded.CheckCircle, "Live grammar pills",
+            "Show distinct grammar & context corrections on the suggestion strip",
+            settings.liveGrammarPills
+        ) { v -> KeyboardPrefs.edit(context) { putBoolean("live_grammar_pills", v) } }
+        ToggleItem(
             Icons.Rounded.TouchApp, "Dynamic key zones",
             "Like on iPhone: a tap near the edge of a key counts as the letter that best fits the word. The middle of a key is always that key itself",
             settings.dynamicZones
@@ -337,11 +352,18 @@ internal fun TypingPage(settings: KeyboardSettings, part: SettingsPage) {
         }
     }
     if (part == SettingsPage.CLIPBOARD && hit(
-            "Clipboard", "Space after pasting", "Hide once typing starts", "Pinned at the top",
+            "Clipboard", "Auto-clean messy paste", "Clean paste", "Space after pasting", "Hide once typing starts", "Pinned at the top",
             "Clipboard button after typing", "Where to show copied text", "Clipboard history",
             "How long to keep", "Unlimited entries", "Number of entries", "Screenshots to clipboard"
         )
     ) SettingsSection("Clipboard") {
+        ToggleItem(
+            Icons.Rounded.AutoFixHigh,
+            "Auto-clean messy paste",
+            "Tidy Markdown, HTML tags, bullet lists, and broken line wraps automatically when pasting",
+            settings.autoCleanMessyPaste,
+            id = "auto_clean_messy_paste"
+        ) { KeyboardPrefs.edit(context) { putBoolean("auto_clean_messy_paste", it) } }
         ToggleItem(Icons.Rounded.SpaceBar, "Space after pasting", "Add a space after pasted text", settings.clipboardSpaceAfterPaste) {
             KeyboardPrefs.edit(context) { putBoolean("clipboard_space_after_paste", it) }
         }
@@ -597,57 +619,45 @@ internal fun AiAgentsPage(settings: KeyboardSettings) {
                 AiProvider.CUSTOM -> AiKeys.of(settings).selectedCustom?.let { tr("Custom service: {0}", it.base().substringAfter("://")) }
                     ?: tr("The custom service was removed — pick another one")
             },
-            providers, settings.aiProvider
+            providers, settings.aiProvider,
+            shape = RoundedCornerShape(24.dp)
         ) { v -> KeyboardPrefs.edit(context) { putString("ai_provider", v) } }
         CustomAiItems(settings)
-        ActionItem(
-            Icons.Rounded.Key, "Gemini key",
-            if (settings.geminiKey.isBlank()) "Free: aistudio.google.com → Get API key" else "Set",
-            onClick = { keyDialog = "gemini_key" }
-        )
-        ActionItem(
-            Icons.Rounded.Key, "Claude API key",
-            if (settings.anthropicKey.isBlank()) "console.anthropic.com" else "Set",
-            onClick = { keyDialog = "anthropic_key" }
-        )
-        ActionItem(
-            Icons.Rounded.Key, "OpenAI key",
-            if (settings.openaiKey.isBlank()) "platform.openai.com" else "Set",
-            onClick = { keyDialog = "openai_key" }
-        )
-        ActionItem(
-            Icons.Rounded.Key, "Groq key",
-            if (settings.groqKey.isBlank()) "Free: console.groq.com" else "Set",
-            onClick = { keyDialog = "groq_key" }
-        )
-        ActionItem(
-            Icons.Rounded.Key, "OpenRouter key",
-            if (settings.openrouterKey.isBlank()) "openrouter.ai/keys — some models are free" else "Set",
-            onClick = { keyDialog = "openrouter_key" }
-        )
-        ActionItem(
-            Icons.Rounded.Tune, "Gemini model", settings.geminiModel.ifBlank { tr("Default: {0}", AiFix.GEMINI_MODEL) },
-            onClick = { modelDialog = "gemini_model" }
-        )
-        ActionItem(
-            Icons.Rounded.Tune, "Claude model", settings.claudeModel.ifBlank { tr("Default: {0}", AiFix.CLAUDE_MODEL) },
-            onClick = { modelDialog = "anthropic_model" }
-        )
-        ActionItem(
-            Icons.Rounded.Tune, "OpenAI model", settings.openaiModel.ifBlank { tr("Default: {0}", AiFix.OPENAI_MODEL) },
-            onClick = { modelDialog = "openai_model" }
-        )
-        ActionItem(
-            Icons.Rounded.Tune, "Groq model", settings.groqModel.ifBlank { tr("Default: {0}", AiFix.GROQ_MODEL) },
-            onClick = { modelDialog = "groq_model" }
-        )
-        ActionItem(
-            Icons.Rounded.Tune, "OpenRouter model", settings.openrouterModel.ifBlank { tr("Default: {0}", AiFix.OPENROUTER_MODEL) },
-            onClick = { modelDialog = "openrouter_model" }
-        )
+        val keyItems = listOf("gemini_key", "anthropic_key", "openai_key", "groq_key", "openrouter_key")
+        keyItems.forEachIndexed { idx, keyId ->
+            val (title, valStr, defaultSub) = when (keyId) {
+                "gemini_key" -> Triple("Gemini key", settings.geminiKey, "Free: aistudio.google.com → Get API key")
+                "anthropic_key" -> Triple("Claude API key", settings.anthropicKey, "console.anthropic.com")
+                "openai_key" -> Triple("OpenAI key", settings.openaiKey, "platform.openai.com")
+                "groq_key" -> Triple("Groq key", settings.groqKey, "Free: console.groq.com")
+                else -> Triple("OpenRouter key", settings.openrouterKey, "openrouter.ai/keys — some models are free")
+            }
+            ActionItem(
+                Icons.Rounded.Key, title,
+                if (valStr.isBlank()) defaultSub else "Set",
+                shape = groupCardShape(idx, keyItems.size),
+                onClick = { keyDialog = keyId }
+            )
+        }
+        val modelItems = listOf("gemini_model", "anthropic_model", "openai_model", "groq_model", "openrouter_model")
+        modelItems.forEachIndexed { idx, modelId ->
+            val (title, valStr, defaultVal) = when (modelId) {
+                "gemini_model" -> Triple("Gemini model", settings.geminiModel, AiFix.GEMINI_MODEL)
+                "anthropic_model" -> Triple("Claude model", settings.claudeModel, AiFix.CLAUDE_MODEL)
+                "openai_model" -> Triple("OpenAI model", settings.openaiModel, AiFix.OPENAI_MODEL)
+                "groq_model" -> Triple("Groq model", settings.groqModel, AiFix.GROQ_MODEL)
+                else -> Triple("OpenRouter model", settings.openrouterModel, AiFix.OPENROUTER_MODEL)
+            }
+            ActionItem(
+                Icons.Rounded.Tune, title, valStr.ifBlank { tr("Default: {0}", defaultVal) },
+                shape = groupCardShape(idx, modelItems.size),
+                onClick = { modelDialog = modelId }
+            )
+        }
         ActionItem(
             Icons.Rounded.NetworkCheck, "Test connection",
             if (testing) tr("Checking…") else tr("Sends a test phrase to the selected service and shows the reply or the error"),
+            shape = RoundedCornerShape(24.dp),
             onClick = {
                 if (testing) return@ActionItem
                 testing = true
@@ -670,7 +680,8 @@ internal fun AiAgentsPage(settings: KeyboardSettings) {
         ToggleItem(
             Icons.Rounded.AutoFixHigh, "Clean dictation (AI)",
             "Like Rambler on Pixel: filler words ('um'), repetitions and slips are removed from voice input and punctuation is added. Needs an AI key",
-            settings.aiVoiceCleanup
+            settings.aiVoiceCleanup,
+            shape = RoundedCornerShape(24.dp)
         ) { KeyboardPrefs.edit(context) { putBoolean("ai_voice_cleanup", it) } }
     }
     keyDialog?.let { k ->

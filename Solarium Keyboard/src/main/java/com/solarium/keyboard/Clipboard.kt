@@ -42,15 +42,36 @@ object ClipImages {
 
     fun mime(entry: String): String = entry.substringAfterLast('\u0000', "image/png").ifEmpty { "image/png" }
 
+    private const val MAX_CACHED_SCREENSHOTS = 20
+
     private fun dir(context: Context) = File(context.filesDir, "clips").apply { mkdirs() }
 
+    private fun screenshotsDir(context: Context) = File(context.cacheDir, "clipboard_screenshots").apply { mkdirs() }
+
+    /** Copies a screenshot into cacheDir/clipboard_screenshots/ and prunes older cached files automatically. */
+    suspend fun saveScreenshot(context: Context, uri: Uri, mime: String, stamp: Long, id: Long = 0L): String? =
+        saveInto(context, screenshotsDir(context), uri, mime, stamp, id, pruneLimit = MAX_CACHED_SCREENSHOTS)
+
     /** Copies the picture from the clipboard to itself: access to a foreign uri disappears, but the history must live on. */
-    suspend fun save(context: Context, uri: Uri, mime: String, stamp: Long): String? = withContext(Dispatchers.IO) {
+    suspend fun save(context: Context, uri: Uri, mime: String, stamp: Long, id: Long = 0L): String? =
+        saveInto(context, dir(context), uri, mime, stamp, id, pruneLimit = 0)
+
+    private suspend fun saveInto(
+        context: Context,
+        targetDir: File,
+        uri: Uri,
+        mime: String,
+        stamp: Long,
+        id: Long,
+        pruneLimit: Int
+    ): String? = withContext(Dispatchers.IO) {
         runCatching {
             val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "png"
-            val out = File(dir(context), "clip_$stamp.$ext")
+            val filename = if (id > 0L) "clip_${id}_$stamp.$ext" else "clip_$stamp.$ext"
+            val out = File(targetDir, filename)
             if (!out.exists() || out.length() == 0L) {
-                context.contentResolver.openInputStream(uri)?.use { input ->
+                val input = context.contentResolver.openInputStream(uri) ?: return@runCatching null
+                try {
                     out.outputStream().use { o ->
                         val buf = ByteArray(64 * 1024)
                         var total = 0L
@@ -62,20 +83,38 @@ object ClipImages {
                             o.write(buf, 0, n)
                         }
                     }
-                } ?: return@runCatching null
+                } finally {
+                    runCatching { input.close() }
+                }
             }
+            if (!out.exists() || out.length() == 0L) {
+                out.delete()
+                return@runCatching null
+            }
+            if (pruneLimit > 0) pruneOldest(targetDir, pruneLimit, keepPath = out.absolutePath)
             PREFIX + out.absolutePath + "\u0000" + mime
         }.getOrElse { null }
+    }
+
+    private fun pruneOldest(targetDir: File, maxFiles: Int, keepPath: String) {
+        runCatching {
+            val files = targetDir.listFiles()?.filter { it.isFile } ?: return
+            if (files.size <= maxFiles) return
+            files.sortedByDescending { it.lastModified() }
+                .drop(maxFiles)
+                .forEach { if (it.absolutePath != keepPath) it.delete() }
+        }
     }
 
     fun delete(entry: String) {
         if (isImage(entry)) runCatching { file(entry).delete() }
     }
 
-    /** Delete the files nothing refers to any more. */
+    /** Delete the files nothing refers to any more across both clips and cached screenshots. */
     fun cleanup(context: Context, keep: Collection<String>) {
         val used = keep.filter { isImage(it) }.map { file(it).absolutePath }.toSet()
         runCatching { dir(context).listFiles()?.forEach { if (it.absolutePath !in used) it.delete() } }
+        runCatching { screenshotsDir(context).listFiles()?.forEach { if (it.absolutePath !in used) it.delete() } }
     }
 
     /** Thumbnails of already opened pictures: the clipboard panel does not decode them again on every open. */
@@ -183,9 +222,13 @@ object ClipStore {
 
     // ------------------------------------------------------------------ screenshots
 
-    private const val PREF_LAST_ID = "shot_last_id"
+    private const val PREF_PROCESSED_SHOTS = "shot_processed_ids"
+    internal const val SCREENSHOT_MAX_AGE_MS = 10_000L
+    internal const val SCREENSHOT_PENDING_MAX_RETRIES = 3
+    private const val SCREENSHOT_PENDING_RETRY_DELAY_MS = 450L
     private var observer: android.database.ContentObserver? = null
     private var scanJob: Job? = null
+    private val seenIdsInSession = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
 
     fun hasPhotoAccess(context: Context): Boolean {
         fun granted(p: String) = androidx.core.content.ContextCompat.checkSelfPermission(context, p) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -203,10 +246,10 @@ object ClipStore {
     }
 
     /**
-     * Watch for new screenshots while the keyboard is alive; onFound — on the main thread.
-     * Without the permission or with the setting off — does nothing.
+     * Registers a persistent, descendant-aware ContentObserver on MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+     * tied to the IME service lifecycle (onCreate / onDestroy) so screenshots are captured even when minimised.
      */
-    fun watch(context: Context, s: KeyboardSettings, onFound: (Uri, String, Long) -> Unit) {
+    fun watch(context: Context, s: KeyboardSettings, onFound: (Uri, String, Long, Long) -> Unit) {
         val app = context.applicationContext
         val on = s.clipScreenshots && s.clipboardHistory && !s.incognito && hasPhotoAccess(app)
         if (!on) {
@@ -218,16 +261,25 @@ object ClipStore {
         val handler = android.os.Handler(android.os.Looper.getMainLooper())
         val o = object : android.database.ContentObserver(handler) {
             override fun onChange(selfChange: Boolean) {
-                // a screenshot is written in several steps: wait until the system has finished writing it
+                onChange(selfChange, null)
+            }
+
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
                 scanJob?.cancel()
                 scanJob = saver.launch {
-                    delay(700L)
-                    scan(app, onFound)
+                    // Brief initial settle delay, then query with IS_PENDING retry loop
+                    delay(250L)
+                    scanLatestWithRetries(app, onFound)
                 }
             }
         }
         runCatching {
             app.contentResolver.registerContentObserver(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, o)
+            if (android.os.Build.VERSION.SDK_INT >= 29) {
+                runCatching {
+                    app.contentResolver.registerContentObserver(android.provider.MediaStore.Images.Media.getContentUri("external_primary"), true, o)
+                }
+            }
             observer = o
         }
     }
@@ -238,54 +290,143 @@ object ClipStore {
         scanJob?.cancel()
     }
 
-    /** Screenshots taken while the keyboard was closed (no older than a day) — on its appearance. */
-    fun scanScreenshots(context: Context, s: KeyboardSettings, onFound: (Uri, String, Long) -> Unit) {
+    /** Checks for any very recent screenshot when the keyboard appears (ensuring the observer is registered). */
+    fun scanScreenshots(context: Context, s: KeyboardSettings, onFound: (Uri, String, Long, Long) -> Unit) {
         watch(context, s, onFound)
         if (observer == null) return
         val app = context.applicationContext
         scanJob?.cancel()
-        scanJob = saver.launch { scan(app, onFound) }
+        scanJob = saver.launch { scanLatestWithRetries(app, onFound) }
     }
 
-    private suspend fun scan(app: Context, onFound: (Uri, String, Long) -> Unit) {
+    internal fun isScreenshotCandidate(displayName: String, relativePath: String, dataPath: String, isScreenshotVal: Int = 0): Boolean {
+        if (isScreenshotVal == 1) return true
+        val nameLower = displayName.lowercase()
+        val combined = "$displayName $relativePath $dataPath".lowercase()
+        if (nameLower.startsWith("screenshot_")) return true
+        val keywords = arrayOf(
+            "screenshots", "screenshot", "screen_shot", "screen-shot", "screencap", "screen_capture",
+            "screencapture", "scrn", "smartselect", "secscreenshot", "quickmemo",
+            "скриншот", "снимок", "captura", "pantalla", "ecran", "écran",
+            "bildschirm", "bildschirmfoto", "schermata", "cattura"
+        )
+        return keywords.any { it in combined }
+    }
+
+    internal fun normalizeTimestamp(raw: Long): Long {
+        if (raw <= 0L) return System.currentTimeMillis()
+        return if (raw < 10_000_000_000L) raw * 1000L else raw
+    }
+
+    internal fun isRecentScreenshot(addedMs: Long, nowMs: Long, maxAgeMs: Long = SCREENSHOT_MAX_AGE_MS): Boolean {
+        val age = nowMs - addedMs
+        return age in -2_000L..maxAgeMs
+    }
+
+    private data class FoundShot(val uri: Uri, val mime: String, val at: Long, val id: Long)
+
+    private sealed interface QueryOutcome {
+        data object None : QueryOutcome
+        data object Pending : QueryOutcome
+        data class Ready(val shot: FoundShot) : QueryOutcome
+    }
+
+    private suspend fun scanLatestWithRetries(app: Context, onFound: (Uri, String, Long, Long) -> Unit) {
         val prefs = app.getSharedPreferences(WordPredictorEngine.DATA_PREFS, Context.MODE_PRIVATE)
-        val images = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        val found = ArrayList<Triple<Uri, String, Long>>()
-        runCatching {
-            val last = prefs.getLong(PREF_LAST_ID, -1L)
-            val cols = arrayOf(
-                android.provider.MediaStore.Images.Media._ID,
-                android.provider.MediaStore.Images.Media.DISPLAY_NAME,
-                android.provider.MediaStore.Images.Media.MIME_TYPE,
-                android.provider.MediaStore.Images.Media.DATE_ADDED,
-                if (android.os.Build.VERSION.SDK_INT >= 29) android.provider.MediaStore.Images.Media.RELATIVE_PATH
-                else @Suppress("DEPRECATION") android.provider.MediaStore.Images.Media.DATA
-            )
-            app.contentResolver.query(images, cols, null, null, "${android.provider.MediaStore.Images.Media._ID} DESC")?.use { c ->
-                var maxId = last
-                var n = 0
-                while (c.moveToNext() && n < 40) {
-                    n++
-                    val id = c.getLong(0)
-                    if (id > maxId) maxId = id
-                    // first launch: old screenshots are not pulled in, only the point seen up to is remembered
-                    if (last < 0 || id <= last) break
-                    val name = c.getString(1).orEmpty()
-                    val path = c.getString(4).orEmpty()
-                    val shot = "screenshot" in path.lowercase() || "screenshot" in name.lowercase() || "скриншот" in path.lowercase()
-                    if (!shot) continue
-                    val added = c.getLong(3) * 1000L
-                    if (System.currentTimeMillis() - added > 86_400_000L) continue
-                    found += Triple(android.content.ContentUris.withAppendedId(images, id), c.getString(2) ?: "image/png", added)
-                    if (found.size >= 5) break
+        val savedSet = prefs.getStringSet(PREF_PROCESSED_SHOTS, null)
+        val processedIds = HashSet<String>(savedSet ?: emptySet())
+
+        var ready: FoundShot? = null
+        for (attempt in 0..SCREENSHOT_PENDING_MAX_RETRIES) {
+            when (val outcome = queryLatestScreenshot(app, processedIds)) {
+                is QueryOutcome.Ready -> {
+                    ready = outcome.shot
+                    break
                 }
-                if (maxId != last) prefs.edit().putLong(PREF_LAST_ID, maxId).apply()
+                is QueryOutcome.Pending -> {
+                    if (attempt < SCREENSHOT_PENDING_MAX_RETRIES) delay(SCREENSHOT_PENDING_RETRY_DELAY_MS)
+                }
+                is QueryOutcome.None -> break
             }
         }
-        if (found.isEmpty()) return
+
+        val shot = ready ?: return
+        seenIdsInSession.add(shot.id)
+        processedIds.add(shot.id.toString())
+        val trimmed = if (processedIds.size > 50) processedIds.toList().takeLast(50).toSet() else processedIds
+        prefs.edit().putStringSet(PREF_PROCESSED_SHOTS, trimmed).apply()
+
         withContext(Dispatchers.Main) {
-            // oldest first: the newest screenshot ends up on top
-            for ((uri, mime, at) in found.reversed()) onFound(uri, mime, at)
+            onFound(shot.uri, shot.mime, shot.at, shot.id)
+        }
+    }
+
+    private fun queryLatestScreenshot(app: Context, processedIds: Set<String>): QueryOutcome {
+        val images = android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val colsList = mutableListOf(
+            android.provider.MediaStore.Images.Media._ID,
+            android.provider.MediaStore.Images.Media.DISPLAY_NAME,
+            android.provider.MediaStore.Images.Media.MIME_TYPE,
+            android.provider.MediaStore.Images.Media.DATE_ADDED,
+            if (android.os.Build.VERSION.SDK_INT >= 29) android.provider.MediaStore.Images.Media.RELATIVE_PATH
+            else @Suppress("DEPRECATION") android.provider.MediaStore.Images.Media.DATA,
+            @Suppress("DEPRECATION") android.provider.MediaStore.Images.Media.DATA
+        )
+        val isPendingIdx = if (android.os.Build.VERSION.SDK_INT >= 29) {
+            colsList.add(android.provider.MediaStore.Images.Media.IS_PENDING)
+            colsList.size - 1
+        } else -1
+        val isScreenshotIdx = if (android.os.Build.VERSION.SDK_INT >= 34) {
+            colsList.add("is_screenshot")
+            colsList.size - 1
+        } else -1
+        val cols = colsList.toTypedArray()
+
+        val cursor = runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                val args = android.os.Bundle().apply {
+                    putStringArray(
+                        android.content.ContentResolver.QUERY_ARG_SORT_COLUMNS,
+                        arrayOf(android.provider.MediaStore.Images.Media.DATE_ADDED, android.provider.MediaStore.Images.Media._ID)
+                    )
+                    putInt(
+                        android.content.ContentResolver.QUERY_ARG_SORT_DIRECTION,
+                        android.content.ContentResolver.QUERY_SORT_DIRECTION_DESCENDING
+                    )
+                    putInt(android.content.ContentResolver.QUERY_ARG_LIMIT, 1)
+                    if (android.os.Build.VERSION.SDK_INT >= 30) {
+                        // Include pending rows so we can explicitly detect IS_PENDING == 1 and retry cleanly
+                        putInt(android.provider.MediaStore.QUERY_ARG_MATCH_PENDING, android.provider.MediaStore.MATCH_INCLUDE)
+                    }
+                }
+                app.contentResolver.query(images, cols, args, null)
+            } else {
+                val sortOrder = "${android.provider.MediaStore.Images.Media.DATE_ADDED} DESC, ${android.provider.MediaStore.Images.Media._ID} DESC LIMIT 1"
+                app.contentResolver.query(images, cols, null, null, sortOrder)
+            }
+        }.getOrNull() ?: return QueryOutcome.None
+
+        return cursor.use { c ->
+            if (!c.moveToFirst()) return@use QueryOutcome.None
+            val id = c.getLong(0)
+            val idStr = id.toString()
+            if (id in seenIdsInSession || idStr in processedIds) return@use QueryOutcome.None
+
+            val added = normalizeTimestamp(c.getLong(3))
+            val now = System.currentTimeMillis()
+            if (!isRecentScreenshot(added, now)) return@use QueryOutcome.None
+
+            val name = c.getString(1).orEmpty()
+            val relPath = c.getString(4).orEmpty()
+            val dataPath = c.getString(5).orEmpty()
+            val isScreenshotVal = if (isScreenshotIdx >= 0) c.getInt(isScreenshotIdx) else 0
+            if (!isScreenshotCandidate(name, relPath, dataPath, isScreenshotVal)) return@use QueryOutcome.None
+
+            val isPending = if (isPendingIdx >= 0) c.getInt(isPendingIdx) else 0
+            if (isPending == 1) return@use QueryOutcome.Pending
+
+            val mime = c.getString(2)?.takeIf { it.isNotBlank() } ?: "image/png"
+            QueryOutcome.Ready(FoundShot(android.content.ContentUris.withAppendedId(images, id), mime, added, id))
         }
     }
 }

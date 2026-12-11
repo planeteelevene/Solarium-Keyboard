@@ -284,7 +284,40 @@ internal fun PillField(
         leadingIcon = { Icon(icon, null, tint = tint, modifier = Modifier.padding(start = 6.dp)) },
         trailingIcon = {
             AnimatedVisibility(value.isNotEmpty(), enter = scaleIn(spring(dampingRatio = 0.5f, stiffness = 600f)) + fadeIn(), exit = scaleOut() + fadeOut()) {
-                IconButton(onClick = { onValueChange("") }) { Icon(Icons.Rounded.Close, tr("Clear")) }
+                var clearTapCount by remember { mutableIntStateOf(0) }
+                val clearRot = remember { Animatable(0f) }
+                val clearScale = remember { Animatable(1f) }
+                LaunchedEffect(clearTapCount) {
+                    if (clearTapCount == 0) return@LaunchedEffect
+                    val r = launch {
+                        clearRot.animateTo(
+                            clearRot.value + 180f,
+                            spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
+                        )
+                        clearRot.snapTo(0f)
+                    }
+                    val s = launch {
+                        clearScale.animateTo(1.18f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                        clearScale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                    }
+                    r.join(); s.join()
+                }
+                IconButton(onClick = {
+                    clearTapCount++
+                    onValueChange("")
+                }) {
+                    Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.Close, tr("Clear"),
+                            modifier = Modifier.graphicsLayer {
+                                transformOrigin = TransformOrigin.Center
+                                rotationZ = clearRot.value
+                                scaleX = clearScale.value
+                                scaleY = clearScale.value
+                            }
+                        )
+                    }
+                }
             }
         },
         keyboardOptions = keyboardOptions,
@@ -374,6 +407,16 @@ internal fun Modifier.roundedLayer(radius: () -> androidx.compose.ui.unit.Dp): M
 internal val LocalTargetSettingId = compositionLocalOf<String?> { null }
 internal val LocalClearTarget = compositionLocalOf<() -> Unit> { {} }
 internal val LocalSettingsScrollState = compositionLocalOf<ScrollState?> { null }
+internal val LocalSettingsScrollEnabled = compositionLocalOf<(Boolean) -> Unit> { {} }
+
+internal fun groupCardShape(index: Int, total: Int, outerCorner: Dp = 24.dp, innerCorner: Dp = 4.dp): RoundedCornerShape {
+    if (total <= 1) return RoundedCornerShape(outerCorner)
+    return when (index) {
+        0 -> RoundedCornerShape(topStart = outerCorner, topEnd = outerCorner, bottomStart = innerCorner, bottomEnd = innerCorner)
+        total - 1 -> RoundedCornerShape(topStart = innerCorner, topEnd = innerCorner, bottomStart = outerCorner, bottomEnd = outerCorner)
+        else -> RoundedCornerShape(innerCorner)
+    }
+}
 
 /** Group item: on press the corners "swell" — M3 Expressive shape morphing. */
 @Composable
@@ -383,13 +426,13 @@ internal fun GroupItem(
     onClick: (() -> Unit)? = null,
     filterTitle: String? = null,
     filterSubtitle: String? = null,
+    shape: Shape? = null,
     content: @Composable () -> Unit
 ) {
     if (filterTitle != null && filterHidden(filterTitle, filterSubtitle)) return
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    // inner corners of 4 dp — the M3 list specification; on press the corners "swell"
-    val corner = animateDpAsState(if (pressed) 22.dp else 4.dp, spring(dampingRatio = 0.6f, stiffness = 700f), label = "itemCorner")
+    val defaultCorner = animateDpAsState(if (pressed) 22.dp else 4.dp, spring(dampingRatio = 0.6f, stiffness = 700f), label = "itemCorner")
 
     val currentTargetId = LocalTargetSettingId.current
     val clearTarget = LocalClearTarget.current
@@ -420,8 +463,8 @@ internal fun GroupItem(
     }
 
     val highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = highlightAnim.value)
+    val itemShape = shape ?: RoundedCornerShape(defaultCorner.value)
 
-    // the corner is read only in the layer: while it "swells", the item isn't recomposed on every frame
     Box(
         Modifier.fillMaxWidth()
             .bringIntoViewRequester(bringIntoViewRequester)
@@ -435,7 +478,7 @@ internal fun GroupItem(
                     }
                 }
             }
-            .roundedLayer { corner.value }
+            .clip(itemShape)
             .background(highlightColor)
             .background(MaterialTheme.colorScheme.surfaceBright)
             .then(
@@ -472,10 +515,11 @@ internal fun ToggleItem(
     subtitle: String?,
     checked: Boolean,
     id: String? = null,
+    shape: Shape? = null,
     onChange: (Boolean) -> Unit
 ) {
     if (filterHidden(title, subtitle)) return
-    GroupItem(id = id, title = title, onClick = { onChange(!checked) }) {
+    GroupItem(id = id, title = title, onClick = { onChange(!checked) }, shape = shape) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -500,16 +544,34 @@ internal fun ActionItem(
     subtitle: String?,
     onClick: () -> Unit,
     trailing: (@Composable () -> Unit)? = null,
-    id: String? = null
+    id: String? = null,
+    leading: (@Composable () -> Unit)? = null,
+    shape: Shape? = null
 ) {
     if (filterHidden(title, subtitle)) return
-    GroupItem(id = id, title = title, onClick = onClick) {
+    GroupItem(id = id, title = title, onClick = onClick, shape = shape) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(Modifier.weight(1f)) { ItemTitle(icon, title, subtitle) }
+            if (leading != null) {
+                Row(
+                    Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    leading()
+                    Column(Modifier.weight(1f)) {
+                        Text(tr(title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                        if (subtitle != null) {
+                            Text(tr(subtitle), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            } else {
+                Box(Modifier.weight(1f)) { ItemTitle(icon, title, subtitle) }
+            }
             if (trailing != null) trailing()
             else Icon(Icons.Rounded.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -640,10 +702,11 @@ internal fun ChoiceItem(
     subtitle: String?,
     options: List<Pair<String, String>>,
     selected: String,
+    shape: Shape? = null,
     onSelect: (String) -> Unit
 ) {
     if (filterHidden(title, subtitle)) return
-    GroupItem(title = title) {
+    GroupItem(title = title, shape = shape) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ItemTitle(icon, title, subtitle)
             // too many options to fit in one row — two per row
@@ -697,6 +760,7 @@ internal fun ShapePicker(settings: KeyboardSettings) {
 /** Live mini-preview of the keyboard: colours, background, shape, font and sizes come from the settings. */
 @Composable
 internal fun StylePreview(settings: KeyboardSettings, spec: WavySpec) {
+    val activeLang = rememberActiveLanguage(settings)
     val palette = rememberKeyPalette(settings)
     val font = LocalKeyFont.current
     val weight = LocalKeyWeight.current
@@ -774,7 +838,7 @@ internal fun StylePreview(settings: KeyboardSettings, spec: WavySpec) {
                     }
                 }
                 Box(Modifier.weight(3f).fillMaxHeight().clip(CircleShape).background(palette.func), contentAlignment = Alignment.Center) {
-                    Text("English (UK)", color = palette.onFunc.copy(alpha = 0.72f), fontFamily = font, fontWeight = weight, fontSize = 13.sp)
+                    Text(activeLang.activeDisplayLabel(), color = palette.onFunc.copy(alpha = 0.72f), fontFamily = font, fontWeight = weight, fontSize = 13.sp, maxLines = 1)
                 }
                 Box(Modifier.weight(1.3f).fillMaxHeight().clip(CircleShape).background(palette.func), contentAlignment = Alignment.Center) {
                     GlyphIcon(Glyph.BACKSPACE, palette.onFunc, 20.dp)

@@ -201,34 +201,62 @@ object FontRepository {
         return qilkaFont
     }
 
-    private var samsungEmoji: FontFamily? = null
-    private var samsungEmojiChecked = false
+    private val assetEmojiTypefaces = ConcurrentHashMap<String, AndroidTypeface>()
+    private val assetEmojiMissing = ConcurrentHashMap.newKeySet<String>()
+    private val assetEmojiFonts = ConcurrentHashMap<String, FontFamily>()
 
-    fun samsungEmoji(context: Context): FontFamily? {
-        if (!samsungEmojiChecked) {
-            samsungEmojiChecked = true
-            samsungEmoji = runCatching {
-                val assets = context.applicationContext.assets
-                val path = "emoji/samsung/SamsungEmoji.ttf"
-                AndroidTypeface.createFromAsset(assets, path)
-                FontFamily(AndroidTypeface.createFromAsset(assets, path))
-            }.getOrNull()
-        }
-        return samsungEmoji
+    fun assetEmojiTypeface(context: Context, assetPath: String): AndroidTypeface? {
+        if (assetPath.isBlank() || assetPath in assetEmojiMissing) return null
+        assetEmojiTypefaces[assetPath]?.let { return it }
+        val loaded = runCatching {
+            AndroidTypeface.createFromAsset(context.applicationContext.assets, assetPath)
+        }.getOrNull()
+        if (loaded != null) assetEmojiTypefaces[assetPath] = loaded
+        else assetEmojiMissing.add(assetPath)
+        return loaded
     }
 
+    fun assetEmojiFont(context: Context, assetPath: String): FontFamily? {
+        if (assetPath.isBlank() || assetPath in assetEmojiMissing) return null
+        assetEmojiFonts[assetPath]?.let { return it }
+        val tf = assetEmojiTypeface(context, assetPath) ?: return null
+        return FontFamily(tf).also { assetEmojiFonts[assetPath] = it }
+    }
+
+    fun samsungEmoji(context: Context): FontFamily? =
+        EmojiStyles.fontAssetPath(context, EmojiStyles.SAMSUNG)?.let { assetEmojiFont(context, it) }
+
     private var emojiVersion = -1L
+    private var emojiTypeface: AndroidTypeface? = null
     private var emoji: FontFamily? = null
 
-    /** Шрифт эмодзи из настроек (цветной .ttf); null — системные эмодзи. */
-    fun emoji(context: Context, version: Long): FontFamily? {
+    /** Raw AndroidTypeface for custom user-imported colour emoji .ttf font; null — system emoji. */
+    fun emojiTypeface(context: Context, version: Long): AndroidTypeface? {
         if (version == 0L) return null
         if (version != emojiVersion) {
             emojiVersion = version
             val f = File(context.filesDir, KeyboardPrefs.EMOJI_FONT_FILENAME)
-            emoji = if (f.exists() && f.length() > 0L) runCatching { FontFamily(AndroidTypeface.createFromFile(f)) }.getOrNull() else null
+            emojiTypeface = if (f.exists() && f.length() > 0L) runCatching { AndroidTypeface.createFromFile(f) }.getOrNull() else null
+            emoji = emojiTypeface?.let { FontFamily(it) }
         }
+        return emojiTypeface
+    }
+
+    /** Шрифт эмодзи из настроек (цветной .ttf); null — системные эмодзи. */
+    fun emoji(context: Context, version: Long): FontFamily? {
+        if (version == 0L) return null
+        emojiTypeface(context, version)
         return emoji
+    }
+
+    /** Resolves the AndroidTypeface for any emoji style id (built-in font pack, custom font, or null for system). */
+    fun emojiTypefaceForStyle(context: Context, style: String, customVersion: Long): AndroidTypeface? {
+        val norm = EmojiStyles.normalizeStyle(style)
+        return when (norm) {
+            EmojiStyles.CUSTOM -> emojiTypeface(context, customVersion)
+            EmojiStyles.SYSTEM -> null
+            else -> EmojiStyles.fontAssetPath(context, norm)?.let { assetEmojiTypeface(context, it) }
+        }
     }
 
     private fun custom(context: Context, version: Long): FontFamily? {

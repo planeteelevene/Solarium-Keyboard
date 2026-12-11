@@ -181,7 +181,7 @@ class KeyboardState {
     var calculation by mutableStateOf<SuggestionChipModel?>(null)
     /** Голосовая панель открыта удержанием микрофона — режим Rambler. */
     var rambler by mutableStateOf(false)
-    var toolbarOpen by mutableStateOf(false)
+    var toolbarOpen by mutableStateOf(true)
     var suggestions by mutableStateOf(SuggestionChipModel.EMPTY_ROW)
     /** Варианты китайского/японского ввода: показываются лентой вместо трёх подсказок. */
     var candidates by mutableStateOf<List<String>>(emptyList())
@@ -208,6 +208,7 @@ class KeyboardState {
     var fieldEmpty by mutableStateOf(false)
     /** На пустом поле панель функций убрали кнопкой меню — вместо неё подсказки первого слова. */
     var toolsDismissed by mutableStateOf(false)
+    var symbolsSwitchTapCount by mutableIntStateOf(0)
     /** Режим выделения на панели редактирования: стрелки расширяют выделение, как с зажатым Shift. */
     var selectMode by mutableStateOf(false)
     /** Shift was turned on by auto-capitalization, not by the user (FUTO Shift+space must ignore it). */
@@ -237,6 +238,97 @@ class KeyboardState {
     val pinnedClips = mutableStateListOf<String>()
     /** Окно клавиатуры только что появилось: панели и строка подсказок встают на место без анимаций. */
     var instantUi by mutableStateOf(true)
+    /** Transient non-blocking confirmation pill shown at the top of the IME window. */
+    var actionToast by mutableStateOf<ActionToastState?>(null)
+
+    fun showActionToast(message: String) {
+        actionToast = ActionFeedback.nextToast(actionToast, message)
+    }
+
+    fun dismissActionToast(id: Long? = null) {
+        if (id == null || actionToast?.id == id) actionToast = null
+    }
+}
+
+/** State for the self-dismissing floating action toast inside the IME window. */
+@Immutable
+data class ActionToastState(
+    val message: String,
+    val id: Long
+)
+
+/** Shared constants and pure state transitions for action toasts and copy-to-tick button feedback. */
+internal object ActionFeedback {
+    const val TOAST_DURATION_MS = 1200L
+    const val COPY_TICK_DURATION_MS = 650L
+    const val COPY_MORPH_ANIM_MS = 180
+    /** Transparent non-blocking headroom above the keyboard top edge for elevated action toasts. */
+    const val TOAST_HEADROOM_DP = 44f
+    const val TOAST_CLEARANCE_DP = 10f
+
+    const val MSG_UNDONE = "Undone"
+    const val MSG_REDONE = "Redone"
+    const val MSG_PASTED = "Pasted"
+    const val MSG_CLEAN_PASTE = "Clean Paste"
+    const val MSG_COPIED = "Copied"
+    const val MSG_CUT = "Cut"
+    const val MSG_ALL_SELECTED = "All selected"
+    const val MSG_DESELECTED = "Deselected"
+    const val MSG_CURSOR_LEFT = "Cursor Left"
+    const val MSG_CURSOR_RIGHT = "Cursor Right"
+    const val MSG_CURSOR_UP = "Cursor Up"
+    const val MSG_CURSOR_DOWN = "Cursor Down"
+    const val MSG_HOME = "Start of Line"
+    const val MSG_END = "End of Line"
+    const val MSG_RESIZE = "Resize Keyboard"
+    const val MSG_FIX_LAYOUT = "Layout Fixed"
+    const val MSG_ONE_HANDED = "One-Handed Mode"
+    const val MSG_FLOATING = "Floating Keyboard"
+    const val MSG_INCOGNITO = "Incognito Mode"
+    const val MSG_HIDE = "Hide Keyboard"
+
+    fun messageForEditAction(actionId: String): String? = when (actionId.lowercase()) {
+        "undo" -> MSG_UNDONE
+        "redo" -> MSG_REDONE
+        "paste" -> MSG_PASTED
+        "copy" -> MSG_COPIED
+        "cut" -> MSG_CUT
+        "select_all" -> MSG_ALL_SELECTED
+        "deselect_all" -> MSG_DESELECTED
+        "left" -> MSG_CURSOR_LEFT
+        "right" -> MSG_CURSOR_RIGHT
+        "up" -> MSG_CURSOR_UP
+        "down" -> MSG_CURSOR_DOWN
+        "home" -> MSG_HOME
+        "end" -> MSG_END
+        "resize" -> MSG_RESIZE
+        "fix_layout", "case" -> MSG_FIX_LAYOUT
+        "one_handed" -> MSG_ONE_HANDED
+        "floating" -> MSG_FLOATING
+        "incognito" -> MSG_INCOGNITO
+        "hide" -> MSG_HIDE
+        else -> null
+    }
+
+    /** Produces a fresh toast state with a strictly increasing id so rapid taps replace and reset cleanly. */
+    fun nextToast(current: ActionToastState?, message: String): ActionToastState =
+        ActionToastState(message = message, id = (current?.id ?: 0L) + 1L)
+
+    /**
+     * Resolves (backgroundArgb, foregroundArgb) for the floating action toast pill.
+     * When [customArgb] is 0 ("Auto"), uses the active keyboard theme accent colours;
+     * otherwise computes a high-contrast foreground colour from relative sRGB luminance.
+     */
+    fun resolveToastColors(customArgb: Int, fallbackBgArgb: Int, fallbackFgArgb: Int): Pair<Int, Int> {
+        if (customArgb == 0) return fallbackBgArgb to fallbackFgArgb
+        val bg = customArgb or (0xFF shl 24)
+        val r = ((bg ushr 16) and 0xFF) / 255.0
+        val g = ((bg ushr 8) and 0xFF) / 255.0
+        val b = (bg and 0xFF) / 255.0
+        val lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        val fg = if (lum > 0.52) 0xFF1B1B1F.toInt() else 0xFFFCFCFF.toInt()
+        return bg to fg
+    }
 }
 
 @Stable
@@ -261,6 +353,8 @@ interface KeyboardActions {
     fun openVoiceFallback()
     /** Открыть настройки и сразу показать системный запрос доступа к микрофону. */
     fun requestMicPermission() {}
+    /** Открыть настройки и сразу показать системный запрос доступа к фото/скриншотам. */
+    fun requestPhotoPermission() {}
     fun hideKeyboard()
     fun clearClipboard()
     fun insertTranslation()
@@ -282,6 +376,10 @@ interface KeyboardActions {
     fun pickCandidate(index: Int) {}
     /** Вставить запись буфера: текст или картинку. */
     fun commitClip(entry: String) {}
+    /** Paste a clipboard text entry verbatim without Smart Clean Paste formatting. */
+    fun commitClipRaw(entry: String) {}
+    /** Скопировать запись буфера в системный буфер обмена. */
+    fun copyClip(entry: String) {}
     fun pasteClipOffer() {}
     fun dismissClipOffer() {}
     /** Удержание кнопки языка, если в настройках выбрано не «список языков». */
@@ -353,6 +451,7 @@ internal class SafeActions(private val a: KeyboardActions, private val onError: 
     override fun openSettings() = guard { a.openSettings() }
     override fun openVoiceFallback() = guard { a.openVoiceFallback() }
     override fun requestMicPermission() = guard { a.requestMicPermission() }
+    override fun requestPhotoPermission() = guard { a.requestPhotoPermission() }
     override fun hideKeyboard() = guard { a.hideKeyboard() }
     override fun clearClipboard() = guard { a.clearClipboard() }
     override fun insertTranslation() = guard { a.insertTranslation() }
@@ -369,6 +468,8 @@ internal class SafeActions(private val a: KeyboardActions, private val onError: 
     override fun forgetSuggestion(word: String) = guard { a.forgetSuggestion(word) }
     override fun pickCandidate(index: Int) = guard { a.pickCandidate(index) }
     override fun commitClip(entry: String) = guard { a.commitClip(entry) }
+    override fun commitClipRaw(entry: String) = guard { a.commitClipRaw(entry) }
+    override fun copyClip(entry: String) = guard { a.copyClip(entry) }
     override fun pasteClipOffer() = guard { a.pasteClipOffer() }
     override fun dismissClipOffer() = guard { a.dismissClipOffer() }
     override fun globeHold() = guard { a.globeHold() }

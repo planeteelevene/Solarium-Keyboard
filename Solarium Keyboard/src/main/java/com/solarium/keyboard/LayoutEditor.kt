@@ -43,6 +43,8 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -370,7 +372,7 @@ object UserLayouts {
 /** A key's label for the editor's button text. */
 private fun keyTitle(k: KeyModel, lang: KeyboardLanguage): String = when (k.type) {
     KeyType.CHARACTER -> k.label
-    KeyType.SPACE -> lang.spaceLabel.ifBlank { tr("Space") }
+    KeyType.SPACE -> lang.activeDisplayLabel().ifBlank { tr("Space") }
     KeyType.SHIFT -> "Shift"
     KeyType.BACKSPACE -> "⌫"
     KeyType.ENTER -> "Enter"
@@ -389,7 +391,8 @@ internal fun LayoutEditorPage(settings: KeyboardSettings) {
     val cs = MaterialTheme.colorScheme
     val haptic = LocalHapticFeedback.current
     val languages = remember(settings.languages, settings.langLayouts, Languages.extra) { Languages.enabled(settings) }
-    var langId by remember { mutableStateOf(languages.first().id) }
+    val activeLang = rememberActiveLanguage(settings)
+    var langId by remember(activeLang.id) { mutableStateOf(activeLang.id) }
     var page by remember { mutableStateOf(0) }
     var selected by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<EditorSlot?>(null) }
@@ -635,9 +638,12 @@ internal fun LayoutEditorPage(settings: KeyboardSettings) {
     val e = editing
     if (e != null) {
         var text by remember(e) { mutableStateOf(e.key.label) }
-        UserVariants.update(KeyboardPrefs.prefs(context).getString(UserVariants.PREF, null))
-        val initialVariants = UserVariants.map[e.key.label.lowercase()]
-        var secondary by remember(e) { mutableStateOf(initialVariants?.drop(1)?.joinToString(" ") ?: "") }
+        val rawVariants = KeyboardPrefs.prefs(context).getString(UserVariants.PREF, null)
+        UserVariants.update(rawVariants)
+        val initialSecondary = remember(e, rawVariants) { UserVariants.editorText(e.key.label) }
+        var secondary by remember(e, initialSecondary) {
+            mutableStateOf(TextFieldValue(text = initialSecondary, selection = TextRange(initialSecondary.length)))
+        }
         var secondaryChanged by remember(e) { mutableStateOf(false) }
         var updateMatching by remember(e) { mutableStateOf(false) }
         AlertDialog(
@@ -665,7 +671,14 @@ internal fun LayoutEditorPage(settings: KeyboardSettings) {
                     ) {
                         OutlinedTextField(
                             value = secondary,
-                            onValueChange = { secondary = it.take(80); secondaryChanged = true },
+                            onValueChange = { next ->
+                                val clamped = if (next.text.length <= 80) next else next.copy(
+                                    text = next.text.take(80),
+                                    selection = TextRange(next.selection.start.coerceAtMost(80), next.selection.end.coerceAtMost(80))
+                                )
+                                secondary = clamped
+                                secondaryChanged = true
+                            },
                             singleLine = false,
                             label = { Text("Long-press characters") },
                             placeholder = { Text("e.g. á à â") },
@@ -693,14 +706,23 @@ internal fun LayoutEditorPage(settings: KeyboardSettings) {
                     targets.forEach { (row, index) -> grid[row][index] = grid[row][index].copy(label = primary) }
 
                     val variants = UserVariants.map.toMutableMap()
-                    val oldVariants = initialVariants
+                    val oldKey = e.key.label.lowercase()
+                    val newKey = primary.lowercase()
                     if (secondaryChanged) {
-                        val extras = UserVariants.split(secondary).filterNot { it.equals(primary, true) }.distinct()
-                        if (extras.isEmpty()) variants.remove(primary.lowercase())
-                        else variants[primary.lowercase()] = listOf(primary) + extras
-                    } else if (primary.lowercase() != e.key.label.lowercase() && oldVariants != null) {
-                        val extras = oldVariants.drop(1).filterNot { it.equals(primary, true) }.distinct()
-                        if (extras.isNotEmpty()) variants[primary.lowercase()] = listOf(primary) + extras
+                        val extras = UserVariants.split(secondary.text)
+                            .filterNot { it.equals(primary, ignoreCase = true) }
+                            .distinct()
+                        if (newKey != oldKey) variants.remove(oldKey)
+                        if (extras.isEmpty()) variants.remove(newKey)
+                        else variants[newKey] = extras
+                    } else if (newKey != oldKey) {
+                        val existing = UserVariants.savedSecondary(e.key.label)
+                            .filterNot { it.equals(primary, ignoreCase = true) }
+                            .distinct()
+                        if (existing.isNotEmpty()) {
+                            variants.remove(oldKey)
+                            variants[newKey] = existing
+                        }
                     }
                     if (variants != UserVariants.map) UserVariants.save(context, variants)
                     saveSection(e.section, grid)
@@ -836,7 +858,7 @@ private fun EditorKey(
         }
         if (icon != null) Icon(icon, null, tint = fg, modifier = Modifier.size(20.dp))
         else Text(
-            if (slot.key.type == KeyType.SPACE) lang.spaceLabel.ifBlank { tr("Space") } else slot.key.label,
+            if (slot.key.type == KeyType.SPACE) lang.activeDisplayLabel().ifBlank { tr("Space") } else slot.key.label,
             color = fg, fontSize = if (slot.key.label.length > 2 || slot.key.type == KeyType.SPACE) 13.sp else 17.sp,
             fontWeight = FontWeight.SemiBold, maxLines = 1
         )

@@ -135,6 +135,7 @@ import java.io.Reader
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -167,9 +168,11 @@ data class SuggestionChipModel(
     val isPrimary: Boolean = false,
     val isKeepExact: Boolean = false,
     val isUndo: Boolean = false,
-    val isCalculation: Boolean = false
+    val isCalculation: Boolean = false,
+    val isGrammar: Boolean = false,
+    val originalGrammarText: String = ""
 ) {
-    val isEmpty: Boolean get() = commitWord.isEmpty() && !isUndo
+    val isEmpty: Boolean get() = commitWord.isEmpty() && !isUndo && !isGrammar
 
     companion object {
         val EMPTY = SuggestionChipModel("", "")
@@ -775,23 +778,23 @@ object WordPredictorEngine {
         scope.launch {
             runCatching {
                 val words = HashSet<String>()
-                val shortcuts = HashMap<String, String>()
                 app.contentResolver.query(
                     UserDictionary.Words.CONTENT_URI,
-                    arrayOf(UserDictionary.Words.WORD, UserDictionary.Words.LOCALE, UserDictionary.Words.SHORTCUT),
+                    arrayOf(UserDictionary.Words.WORD, UserDictionary.Words.LOCALE),
                     null, null, null
                 )?.use { c ->
                     while (c.moveToNext() && words.size < 20_000) {
                         val w = c.getString(0)?.trim().orEmpty()
-                        if (w.isEmpty()) continue
+                        if (w.isEmpty() || w.any { it.isWhitespace() }) continue
                         val lang = c.getString(1)?.substringBefore('_')?.substringBefore('-')?.lowercase().orEmpty().ifEmpty { "*" }
                         words += "$lang:${w.lowercase()}"
-                        val sc = c.getString(2)?.trim()
-                        if (!sc.isNullOrEmpty()) shortcuts[sc] = w
                     }
                 }
                 personal = words
-                personalShortcuts = shortcuts
+                // System UserDictionary shortcuts are invisible in Solarium's settings and can leak
+                // stale Gboard/OS expansions (e.g. "In" -> "In Sha Allah"); keep expansions strictly
+                // sourced from Solarium's visible myShortcuts and active plugins.
+                personalShortcuts = emptyMap()
             }
         }
     }
@@ -875,19 +878,23 @@ object WordPredictorEngine {
                 val mineCase = HashMap<String, String>()
                 var frequentBase: Set<String>? = null
                 readMyWords(app)[code]?.takeIf { it.isNotEmpty() }?.let { mine ->
-                    // в словаре всё в нижнем регистре, а как писать — помнит mineCase
+                    // в словаре всё в нижнем регистре, а как писать — помнит mineCase;
+                    // фразы с пробелами не добавляются в однословный словарь, чтобы не всплывать как префикс-подсказки
                     val own = LinkedHashSet<String>()
                     for (m in mine) {
+                        if (m.any { it.isWhitespace() }) continue
                         val lower = m.lowercase()
                         if (own.add(lower)) mineCase[lower] = m
                     }
-                    val base = words.filter { it.lowercase() !in own }
-                    frequentBase = base.take(3000).toHashSet()
-                    val at = min(base.size, MY_WORDS_RANK)
-                    words.clear()
-                    words.addAll(base.subList(0, at))
-                    words.addAll(own)
-                    words.addAll(base.subList(at, base.size))
+                    if (own.isNotEmpty()) {
+                        val base = words.filter { it.lowercase() !in own }
+                        frequentBase = base.take(3000).toHashSet()
+                        val at = min(base.size, MY_WORDS_RANK)
+                        words.clear()
+                        words.addAll(base.subList(0, at))
+                        words.addAll(own)
+                        words.addAll(base.subList(at, base.size))
+                    }
                 }
                 val main = words.toList()
                 // сначала частые слова — подсказки работают сразу; редкие формы дочитываются следом
@@ -951,68 +958,231 @@ object WordPredictorEngine {
     const val MAX_MY_WORDS = 100_000
 
     private const val KEY_SEEDED_DEFAULT_DICT = "seeded_default_dict_v1"
+    private const val KEY_SEEDED_DEFAULT_HASH = "seeded_default_dict_hash"
+    private const val KEY_SEEDED_DEFAULT_WORDS = "seeded_default_dict_words"
+    private const val KEY_SEEDED_DEFAULT_SHORTCUTS = "seeded_default_dict_shortcuts"
+    private const val KEY_REMOVED_DEFAULT_WORDS = "removed_default_dict_words"
+    private const val KEY_REMOVED_DEFAULT_SHORTCUTS = "removed_default_dict_shortcuts"
 
-    fun ensureDefaultDictionarySeeded(context: Context) {
-        val app = context.applicationContext
-        val prefs = app.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE)
-        if (prefs.getBoolean(KEY_SEEDED_DEFAULT_DICT, false)) return
+    private val defaultDictLock = Any()
+    @Volatile private var defaultDictSynced = false
 
-        runCatching {
-            val jsonStr = app.assets.open("default_personal_dictionary.json").bufferedReader().use { it.readText() }
-            val root = JSONObject(jsonStr)
-            val entries = root.getJSONArray("entries")
+    internal data class DefaultDictEntry(val word: String, val shortcuts: List<String>)
 
-            val allWords = readMyWords(app).toMutableMap()
-            val enWords = allWords["en"]?.toMutableList() ?: mutableListOf()
-            val existingWordsSet = enWords.toHashSet()
+    internal data class DefaultDictSyncResult(
+        val mergedWords: List<String>,
+        val mergedShortcuts: Map<String, String>,
+        val seededWords: List<String>,
+        val seededShortcuts: Map<String, String>
+    )
 
-            val allShortcuts = readMyShortcuts(app).toMutableMap()
+    private fun sha256Hex(text: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
+        return buildString(digest.size * 2) {
+            for (b in digest) {
+                val v = b.toInt() and 0xFF
+                append("0123456789abcdef"[v ushr 4])
+                append("0123456789abcdef"[v and 0x0F])
+            }
+        }
+    }
 
-            for (i in 0 until entries.length()) {
-                val obj = entries.getJSONObject(i)
-                val word = obj.optString("word").trim()
-                if (word.isNotEmpty()) {
-                    if (!existingWordsSet.contains(word)) {
-                        enWords.add(word)
-                        existingWordsSet.add(word)
-                    }
-                    val scArray = obj.optJSONArray("shortcuts")
-                    if (scArray != null) {
-                        for (j in 0 until scArray.length()) {
-                            val sc = scArray.optString(j).trim()
-                            if (sc.isNotEmpty() && !allShortcuts.containsKey(sc)) {
-                                allShortcuts[sc] = word
-                            }
-                        }
-                    }
+    internal fun mergeDefaultDictionary(
+        existingWords: List<String>,
+        existingShortcuts: Map<String, String>,
+        prevSeededWords: Set<String>,
+        prevSeededShortcuts: Map<String, String>,
+        newEntries: List<DefaultDictEntry>,
+        removedDefaultWords: Set<String> = emptySet(),
+        removedDefaultShortcuts: Set<String> = emptySet()
+    ): DefaultDictSyncResult {
+        val newDefaultWords = LinkedHashSet<String>()
+        val newDefaultShortcuts = LinkedHashMap<String, String>()
+        for (entry in newEntries) {
+            val word = entry.word.trim()
+            if (word.isEmpty()) continue
+            newDefaultWords.add(word)
+            for (rawSc in entry.shortcuts) {
+                val sc = rawSc.trim()
+                if (sc.isNotEmpty() && sc.none { it.isWhitespace() } && !newDefaultShortcuts.containsKey(sc)) {
+                    newDefaultShortcuts[sc] = word
                 }
             }
+        }
 
-            allWords["en"] = enWords
-            writeMyWords(app, allWords)
-            writeMyShortcuts(app, allShortcuts)
-            prefs.edit().putBoolean(KEY_SEEDED_DEFAULT_DICT, true).apply()
-            myShortcuts = allShortcuts
+        val removedDefaults = prevSeededWords - newDefaultWords
+        val mergedWords = LinkedHashSet<String>()
+        for (w in existingWords) {
+            if (w !in removedDefaults) mergedWords.add(w)
+        }
+        for (w in newDefaultWords) {
+            if (w !in removedDefaultWords) mergedWords.add(w)
+        }
+
+        val mergedShortcuts = LinkedHashMap<String, String>(existingShortcuts)
+        for ((prevSc, prevWord) in prevSeededShortcuts) {
+            if (mergedShortcuts[prevSc] == prevWord) {
+                val updated = newDefaultShortcuts[prevSc]
+                if (updated == null) {
+                    mergedShortcuts.remove(prevSc)
+                } else if (updated != prevWord) {
+                    mergedShortcuts[prevSc] = updated
+                }
+            }
+        }
+        for ((sc, word) in newDefaultShortcuts) {
+            if (sc !in removedDefaultShortcuts && !mergedShortcuts.containsKey(sc)) {
+                mergedShortcuts[sc] = word
+            }
+        }
+
+        return DefaultDictSyncResult(
+            mergedWords = mergedWords.toList(),
+            mergedShortcuts = mergedShortcuts,
+            seededWords = newDefaultWords.toList(),
+            seededShortcuts = newDefaultShortcuts
+        )
+    }
+
+    private fun readMyWordsRaw(prefs: SharedPreferences): Map<String, List<String>> = runCatching {
+        val raw = prefs.getString(KEY_MY_WORDS, null) ?: return@runCatching emptyMap()
+        val json = JSONObject(raw)
+        json.keys().asSequence().associateWith { k ->
+            val a = json.getJSONArray(k)
+            (0 until a.length()).map { a.getString(it) }
+        }
+    }.getOrDefault(emptyMap())
+
+    private fun readMyShortcutsRaw(prefs: SharedPreferences): Map<String, String> = runCatching {
+        val raw = prefs.getString(KEY_MY_SHORTCUTS, null) ?: return@runCatching emptyMap()
+        val json = JSONObject(raw)
+        json.keys().asSequence().mapNotNull { k ->
+            val v = json.optString(k)
+            if (v.isEmpty()) null else k to v
+        }.toMap()
+    }.getOrDefault(emptyMap())
+
+    private fun readStringListRaw(prefs: SharedPreferences, key: String): Set<String> = runCatching {
+        val raw = prefs.getString(key, null) ?: return@runCatching emptySet()
+        val a = JSONArray(raw)
+        val out = LinkedHashSet<String>(a.length())
+        for (i in 0 until a.length()) {
+            val s = a.optString(i)
+            if (s.isNotEmpty()) out.add(s)
+        }
+        out
+    }.getOrDefault(emptySet())
+
+    private fun readStringMapRaw(prefs: SharedPreferences, key: String): Map<String, String> = runCatching {
+        val raw = prefs.getString(key, null) ?: return@runCatching emptyMap()
+        val json = JSONObject(raw)
+        json.keys().asSequence().mapNotNull { k ->
+            val v = json.optString(k)
+            if (v.isEmpty()) null else k to v
+        }.toMap()
+    }.getOrDefault(emptyMap())
+
+    private fun updateRemovedSet(
+        prefs: SharedPreferences,
+        key: String,
+        add: Collection<String> = emptyList(),
+        remove: Collection<String> = emptyList()
+    ) {
+        if (add.isEmpty() && remove.isEmpty()) return
+        val current = readStringListRaw(prefs, key).toMutableSet()
+        var changed = false
+        for (item in add) if (item.isNotEmpty() && current.add(item)) changed = true
+        for (item in remove) if (current.remove(item)) changed = true
+        if (changed) {
+            prefs.edit().putString(key, JSONArray(current.toList()).toString()).apply()
+        }
+    }
+
+    fun ensureDefaultDictionarySeeded(context: Context) {
+        if (defaultDictSynced) return
+        val app = context.applicationContext
+        synchronized(defaultDictLock) {
+            if (defaultDictSynced) return
+            val prefs = app.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE)
+            runCatching {
+                val jsonStr = app.assets.open("default_personal_dictionary.json").bufferedReader().use { it.readText() }
+                val currentHash = sha256Hex(jsonStr)
+                if (prefs.getString(KEY_SEEDED_DEFAULT_HASH, null) == currentHash) {
+                    defaultDictSynced = true
+                    return
+                }
+
+                val root = JSONObject(jsonStr)
+                val entries = root.getJSONArray("entries")
+                val parsedEntries = ArrayList<DefaultDictEntry>(entries.length())
+                for (i in 0 until entries.length()) {
+                    val obj = entries.getJSONObject(i)
+                    val word = obj.optString("word").trim()
+                    if (word.isEmpty()) continue
+                    val scArray = obj.optJSONArray("shortcuts")
+                    val scList = if (scArray != null) {
+                        (0 until scArray.length()).mapNotNull { j ->
+                            scArray.optString(j).trim().takeIf { it.isNotEmpty() }
+                        }
+                    } else emptyList()
+                    parsedEntries.add(DefaultDictEntry(word, scList))
+                }
+
+                val allWords = readMyWordsRaw(prefs).toMutableMap()
+                val existingEnWords = allWords["en"].orEmpty()
+                val existingShortcuts = readMyShortcutsRaw(prefs)
+                val prevSeededWords = readStringListRaw(prefs, KEY_SEEDED_DEFAULT_WORDS)
+                val prevSeededShortcuts = readStringMapRaw(prefs, KEY_SEEDED_DEFAULT_SHORTCUTS)
+                val removedWords = readStringListRaw(prefs, KEY_REMOVED_DEFAULT_WORDS)
+                val removedShortcuts = readStringListRaw(prefs, KEY_REMOVED_DEFAULT_SHORTCUTS)
+
+                val sync = mergeDefaultDictionary(
+                    existingWords = existingEnWords,
+                    existingShortcuts = existingShortcuts,
+                    prevSeededWords = prevSeededWords,
+                    prevSeededShortcuts = prevSeededShortcuts,
+                    newEntries = parsedEntries,
+                    removedDefaultWords = removedWords,
+                    removedDefaultShortcuts = removedShortcuts
+                )
+
+                allWords["en"] = sync.mergedWords
+                val wordsJson = JSONObject()
+                for ((k, v) in allWords) if (v.isNotEmpty()) wordsJson.put(k, JSONArray(v))
+                val shortcutsJson = JSONObject()
+                for ((k, v) in sync.mergedShortcuts) shortcutsJson.put(k, v)
+                val seededWordsJson = JSONArray(sync.seededWords)
+                val seededShortcutsJson = JSONObject()
+                for ((k, v) in sync.seededShortcuts) seededShortcutsJson.put(k, v)
+
+                val committed = prefs.edit()
+                    .putString(KEY_MY_WORDS, wordsJson.toString())
+                    .putString(KEY_MY_SHORTCUTS, shortcutsJson.toString())
+                    .putString(KEY_SEEDED_DEFAULT_WORDS, seededWordsJson.toString())
+                    .putString(KEY_SEEDED_DEFAULT_SHORTCUTS, seededShortcutsJson.toString())
+                    .putString(KEY_SEEDED_DEFAULT_HASH, currentHash)
+                    .putBoolean(KEY_SEEDED_DEFAULT_DICT, true)
+                    .commit()
+
+                if (committed) {
+                    myShortcuts = sync.mergedShortcuts
+                    defaultDictSynced = true
+                    if (dicts.containsKey("en")) invalidate("en", sameFiles = true)
+                }
+            }
         }
     }
 
     /** «Мой словарь»: слова, которые пользователь добавил сам (с диакритикой и т. п.). Ключ — код словаря языка. */
     fun readMyWords(context: Context): Map<String, List<String>> {
         ensureDefaultDictionarySeeded(context)
-        return runCatching {
-            val raw = context.applicationContext.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE).getString(KEY_MY_WORDS, null)
-                ?: return@runCatching emptyMap()
-            val json = JSONObject(raw)
-            json.keys().asSequence().associateWith { k ->
-                val a = json.getJSONArray(k)
-                (0 until a.length()).map { a.getString(it) }
-            }
-        }.getOrDefault(emptyMap())
+        val prefs = context.applicationContext.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE)
+        return readMyWordsRaw(prefs)
     }
 
     private fun writeMyWords(context: Context, map: Map<String, List<String>>) {
         val json = JSONObject()
-        for ((k, v) in map) if (v.isNotEmpty()) json.put(k, org.json.JSONArray(v))
+        for ((k, v) in map) if (v.isNotEmpty()) json.put(k, JSONArray(v))
         context.applicationContext.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE).edit().putString(KEY_MY_WORDS, json.toString()).apply()
     }
 
@@ -1021,15 +1191,8 @@ object WordPredictorEngine {
     /** Пользовательские сокращения: «сокращение» → «полный текст» («омв» → «on my way»). */
     fun readMyShortcuts(context: Context): Map<String, String> {
         ensureDefaultDictionarySeeded(context)
-        return runCatching {
-            val raw = context.applicationContext.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE).getString(KEY_MY_SHORTCUTS, null)
-                ?: return@runCatching emptyMap()
-            val json = JSONObject(raw)
-            json.keys().asSequence().mapNotNull { k ->
-                val v = json.optString(k)
-                if (v.isEmpty()) null else k to v
-            }.toMap()
-        }.getOrDefault(emptyMap())
+        val prefs = context.applicationContext.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE)
+        return readMyShortcutsRaw(prefs)
     }
 
     private fun writeMyShortcuts(context: Context, map: Map<String, String>) {
@@ -1045,20 +1208,26 @@ object WordPredictorEngine {
         if (s.isEmpty() || p.isEmpty() || s.any { it.isWhitespace() }) return false
         val app = context.applicationContext
         appContext = appContext ?: app
+        val prefs = app.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE)
         val all = readMyShortcuts(app).toMutableMap()
         all[s] = p
         writeMyShortcuts(app, all)
+        updateRemovedSet(prefs, KEY_REMOVED_DEFAULT_SHORTCUTS, remove = listOf(s))
         myShortcuts = all
         return true
     }
 
     fun removeMyShortcut(context: Context, shortcut: String) {
+        val s = shortcut.trim()
+        if (s.isEmpty()) return
         val app = context.applicationContext
+        val prefs = app.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE)
         val all = readMyShortcuts(app).toMutableMap()
-        if (all.remove(shortcut.trim()) != null) {
+        if (all.remove(s) != null) {
             writeMyShortcuts(app, all)
             myShortcuts = all
         }
+        updateRemovedSet(prefs, KEY_REMOVED_DEFAULT_SHORTCUTS, add = listOf(s))
     }
 
     /**
@@ -1163,6 +1332,9 @@ object WordPredictorEngine {
             // новые слова дописываются в конец: список растёт снизу, а не подсовывает свежие наверх
             all[code] = old + collector.fresh
             writeMyWords(app, all)
+            if (code == "en") {
+                updateRemovedSet(app.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE), KEY_REMOVED_DEFAULT_WORDS, remove = collector.fresh)
+            }
             invalidate(code, sameFiles = true)
         }
         return added
@@ -1220,6 +1392,9 @@ object WordPredictorEngine {
             // как в addMyWords: новые слова дописываются в конец списка
             all[code] = old + collector.fresh
             writeMyWords(app, all)
+            if (code == "en") {
+                updateRemovedSet(app.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE), KEY_REMOVED_DEFAULT_WORDS, remove = collector.fresh)
+            }
             invalidate(code, sameFiles = true)
         }
         return added
@@ -1289,6 +1464,9 @@ object WordPredictorEngine {
         val all = readMyWords(app).toMutableMap()
         val list = all.remove(code) ?: return
         writeMyWords(app, all)
+        if (code == "en") {
+            updateRemovedSet(app.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE), KEY_REMOVED_DEFAULT_WORDS, add = list)
+        }
         // слово могли выучить под любым языком с этим словарём
         val ids = Languages.all.filter { (it.dict ?: it.id) == code }.map { it.id }.ifEmpty { listOf(lang.id) }
         list.forEach { w -> ids.forEach { id -> userWords.remove("$id:$w") } }
@@ -1304,6 +1482,9 @@ object WordPredictorEngine {
         val list = all[code] ?: return
         all[code] = list.filterNot { it == word }
         writeMyWords(app, all)
+        if (code == "en") {
+            updateRemovedSet(app.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE), KEY_REMOVED_DEFAULT_WORDS, add = listOf(word))
+        }
         forget(lang, word)
         invalidate(code, sameFiles = true)
     }
@@ -1325,6 +1506,9 @@ object WordPredictorEngine {
         all[code] = if (exists) list.filterIndexed { i, _ -> i != idx }
         else list.toMutableList().also { it[idx] = n }
         writeMyWords(app, all)
+        if (code == "en") {
+            updateRemovedSet(app.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE), KEY_REMOVED_DEFAULT_WORDS, add = listOf(o), remove = listOf(n))
+        }
         forget(lang, o)
         learn(lang, "", n, LEARNED)
         invalidate(code, sameFiles = true)
@@ -2336,6 +2520,7 @@ object WordPredictorEngine {
         for ((k, n) in userWords) {
             if (k.length > prefix.length && k.startsWith(prefix)) {
                 val w = k.substring(lang.id.length + 1)
+                if (w.any { it.isWhitespace() }) continue
                 // случайно набранное один раз (часто — опечатка) в подсказки не лезет
                 if (n < LEARNED && dictFor(lang)?.rank?.containsKey(w) != true) continue
                 scored[w] = min(scored[w] ?: Float.MAX_VALUE, 3f - kotlin.math.ln(1f + n))
@@ -2353,7 +2538,7 @@ object WordPredictorEngine {
             var i = lo
             while (i < d.sorted.size && d.sorted[i].startsWith(lower)) {
                 val w = d.sorted[i]
-                if (w.length > lower.length) top += w to (d.rank[w] ?: Int.MAX_VALUE)
+                if (w.length > lower.length && w.none { it.isWhitespace() }) top += w to (d.rank[w] ?: Int.MAX_VALUE)
                 i++
             }
             top.sortBy { it.second }

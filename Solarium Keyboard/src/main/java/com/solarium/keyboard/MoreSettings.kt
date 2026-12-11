@@ -73,6 +73,7 @@ import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
@@ -168,8 +169,18 @@ internal fun LanguagesPage(settings: KeyboardSettings) {
 
     PillField(query, { query = it }, "Search: German, Deutsch, de…", Icons.Rounded.Search, tonal = true)
 
-    fun save(list: List<KeyboardLanguage>) =
+    fun save(list: List<KeyboardLanguage>) {
+        val prevPrimary = enabled.firstOrNull()?.id
         KeyboardPrefs.edit(context) { putString("languages", list.joinToString(",") { it.id }) }
+        if (list.isNotEmpty()) {
+            val activeId = context.getSharedPreferences(WordPredictorEngine.DATA_PREFS, Context.MODE_PRIVATE)
+                .getString(Languages.LAST_LANGUAGE_KEY, null)
+            val primaryChanged = list.first().id != prevPrimary
+            if (activeId == null || list.none { it.id.equals(activeId, ignoreCase = true) } || primaryChanged) {
+                Languages.setActive(context, list.first().id)
+            }
+        }
+    }
 
     fun download(lang: KeyboardLanguage) {
         val code = lang.dict ?: return
@@ -361,6 +372,7 @@ internal fun DefaultSlotIcon(slot: String, tint: Color, size: Dp) {
 internal fun EmojiSettings(settings: KeyboardSettings) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var confirmClearRecentEmoji by remember { mutableStateOf(false) }
     val emojiFontLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) scope.launch {
             val ok = withContext(Dispatchers.IO) {
@@ -385,12 +397,33 @@ internal fun EmojiSettings(settings: KeyboardSettings) {
             "Like in Gboard: pick an emoji — the panel closes and you can keep typing right away",
             settings.emojiReturnToKeyboard
         ) { on -> KeyboardPrefs.edit(context) { putBoolean("emoji_return_keyboard", on) } }
+        ActionItem(
+            Icons.Rounded.History, "Clear recent emoji", null,
+            onClick = { confirmClearRecentEmoji = true }
+        )
         if (settings.emojiFontVersion != 0L) {
             ActionItem(
                 Icons.Rounded.DeleteOutline, "Remove custom emoji font", null,
                 onClick = { KeyboardPrefs.resetEmojiFont(context) }
             )
         }
+    }
+
+    if (confirmClearRecentEmoji) {
+        AlertDialog(
+            onDismissRequest = { confirmClearRecentEmoji = false },
+            icon = { Icon(Icons.Rounded.History, null) },
+            title = { Text(tr("Clear recent emoji?")) },
+            text = { Text(tr("All recently used emojis will be cleared.")) },
+            confirmButton = {
+                Button(onClick = {
+                    confirmClearRecentEmoji = false
+                    EmojiRecents.clear(context)
+                    Toast.makeText(context, tr("Done"), Toast.LENGTH_SHORT).show()
+                }) { Text(tr("Clear")) }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearRecentEmoji = false }) { Text(tr("Cancel")) } }
+        )
     }
 }
 
@@ -506,24 +539,106 @@ internal fun IconsPage(settings: KeyboardSettings) {
 
 // ----------------------------------------------------------------------- toolbar
 
+internal fun computeReorderRowStridePx(
+    columnHeightPx: Float,
+    itemCount: Int,
+    spacingPx: Float,
+    fallbackStridePx: Float
+): Float {
+    return if (columnHeightPx > 0f && itemCount > 0) {
+        (columnHeightPx + spacingPx) / itemCount
+    } else {
+        fallbackStridePx
+    }
+}
+
+internal fun reorderListItem(list: List<String>, draggedId: String, targetId: String): List<String>? {
+    val fromIndex = list.indexOf(draggedId)
+    val toIndex = list.indexOf(targetId)
+    if (fromIndex < 0 || toIndex < 0 || fromIndex == toIndex) return null
+    val next = list.toMutableList()
+    val moved = next.removeAt(fromIndex)
+    next.add(toIndex, moved)
+    return next
+}
+
 @Composable
 internal fun ToolbarPage(settings: KeyboardSettings) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val density = LocalDensity.current
     val cs = MaterialTheme.colorScheme
+    val setScrollEnabled = LocalSettingsScrollEnabled.current
+    val latestSettings by rememberUpdatedState(settings)
+
+    val rowSpacing = 6.dp
+    val rowSpacingPx = with(density) { rowSpacing.toPx() }
+    val fallbackStridePx = with(density) { 62.dp.toPx() }
+
     val catalog = Toolbar.catalog()
     val byId = catalog.associateBy { it.id }
+    val latestById by rememberUpdatedState(byId)
     val hidden = settings.toolbarHiddenSet
     val arranger = PluginRepository.toolbarArranger
-    var order by remember(catalog, settings.toolbarOrder) {
-        mutableStateOf(Toolbar.arrange(catalog.map { it.id }, settings.toolbarOrderList, hidden, includeHidden = true))
+
+    val savedToolbarOrder = remember(catalog, settings.toolbarOrder, hidden) {
+        Toolbar.arrange(catalog.map { it.id }, settings.toolbarOrderList, hidden, includeHidden = true)
     }
-    val latestOrder by rememberUpdatedState(order)
-    fun saveOrder(list: List<String>) = KeyboardPrefs.edit(context) { putString("toolbar_order", list.joinToString(",")) }
+    var workingToolbarItems by remember { mutableStateOf(savedToolbarOrder) }
+    var draggingToolbarId by remember { mutableStateOf<String?>(null) }
+    var toolbarFingerY by remember { mutableFloatStateOf(0f) }
+    var toolbarGrabOffsetY by remember { mutableFloatStateOf(0f) }
+    var toolbarColumnHeightPx by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(savedToolbarOrder) {
+        if (draggingToolbarId == null) {
+            workingToolbarItems = savedToolbarOrder
+        }
+    }
+
+    fun saveOrder(list: List<String>) = KeyboardPrefs.edit(context) {
+        putString("toolbar_order", list.joinToString(","))
+    }
+
+    val editLabels = linkedMapOf(
+        "home" to "Start of line", "end" to "End of line", "select_all" to "Select all",
+        "deselect_all" to "Deselect all",
+        "up" to "Up arrow", "left" to "Left arrow", "resize" to "Resize keyboard",
+        "right" to "Right arrow", "down" to "Down arrow", "cut" to "Cut",
+        "copy" to "Copy", "paste" to "Paste", "undo" to "Undo",
+        "redo" to "Redo"
+    )
+    val savedEditOrder = remember(settings.editBarOrder) {
+        val stored = settings.editBarOrderList
+        stored.filter { it in editLabels } + editLabels.keys.filter { it !in stored }
+    }
+    var workingEditItems by remember { mutableStateOf(savedEditOrder) }
+    var draggingEditId by remember { mutableStateOf<String?>(null) }
+    var editFingerY by remember { mutableFloatStateOf(0f) }
+    var editGrabOffsetY by remember { mutableFloatStateOf(0f) }
+    var editColumnHeightPx by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(savedEditOrder) {
+        if (draggingEditId == null) {
+            workingEditItems = savedEditOrder
+        }
+    }
+
+    fun saveEditOrder(ids: List<String>) = KeyboardPrefs.edit(context) {
+        putString("edit_bar_order", ids.joinToString(","))
+    }
+
+    val isAnyDragging = draggingToolbarId != null || draggingEditId != null
+    DisposableEffect(isAnyDragging) {
+        setScrollEnabled(!isAnyDragging)
+        onDispose { setScrollEnabled(true) }
+    }
 
     // поиск по странице: фильтрует разделы; печатать можно своей клавиатурой
     var query by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     PillField(query, { query = it }, "Search the toolbar settings…", Icons.Rounded.Search, tonal = true)
     val q = query.trim()
+    val latestQuery by rememberUpdatedState(q)
     fun hit(vararg texts: String?) = q.isBlank() || texts.any { t -> t != null && (t.contains(q, true) || tr(t).contains(q, true)) }
 
     InfoCard(
@@ -553,87 +668,191 @@ internal fun ToolbarPage(settings: KeyboardSettings) {
         ActionItem(Icons.Rounded.Extension, "Restore the default toolbar order", arranger.name,
             onClick = { PluginRepository.setToolbarLayoutOwner(context, null) })
     }
-    val shownButtons = order.filter { id -> hit("Toolbar buttons", "Buttons", byId[id]?.title) }
-    if (shownButtons.isNotEmpty()) SettingsSection("Toolbar buttons") {
-        shownButtons.forEach { id ->
-            val def = byId[id] ?: return@forEach
-            val visible = id !in hidden
-            key(id) {
-                GroupItem {
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(Modifier.size(40.dp).clip(CircleShape).background(if (visible) cs.secondaryContainer else cs.surfaceContainerHighest), contentAlignment = Alignment.Center) {
-                            val tint = if (visible) cs.onSecondaryContainer else cs.outline
-                            when {
-                                def.slot != null && def.icon != null -> SlotIcon(def.slot, tint, 20.dp) { Icon(def.icon, null, tint = tint, modifier = Modifier.size(20.dp)) }
-                                def.spec != null -> SpecIcon(def.spec, tint, 20.dp)
-                                def.icon != null -> Icon(def.icon, null, tint = tint, modifier = Modifier.size(20.dp))
-                            }
-                        }
-                        Text(
-                            tr(def.title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
-                            color = if (visible) cs.onSurface else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                        IconButton(
-                            onClick = {},
-                            modifier = Modifier.size(48.dp).pointerInput(id) {
-                                var distance = 0f
-                                val threshold = with(density) { 54.dp.toPx() }
-                                detectDragGesturesAfterLongPress(
-                                    onDrag = { change, delta ->
-                                        change.consume()
-                                        distance += delta.y
-                                        var nextOrder = latestOrder
-                                        while (distance >= threshold || distance <= -threshold) {
-                                            val from = nextOrder.indexOf(id)
-                                            val to = (from + if (distance > 0) 1 else -1).coerceIn(0, nextOrder.lastIndex)
-                                            if (from == to) break
-                                            nextOrder = nextOrder.toMutableList().also { java.util.Collections.swap(it, from, to) }
-                                            distance += if (distance > 0) -threshold else threshold
+
+    fun currentShownToolbarItems(): List<String> {
+        val queryNow = latestQuery
+        val mapNow = latestById
+        return workingToolbarItems.filter { id ->
+            queryNow.isBlank() || listOf("Toolbar buttons", "Buttons", mapNow[id]?.title).any { t ->
+                t != null && (t.contains(queryNow, true) || tr(t).contains(queryNow, true))
+            }
+        }
+    }
+
+    val shownButtons = workingToolbarItems.filter { id -> hit("Toolbar buttons", "Buttons", byId[id]?.title) }
+
+    if (shownButtons.isNotEmpty()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                tr("Toolbar buttons"),
+                modifier = Modifier.padding(start = 16.dp),
+                style = MaterialTheme.typography.titleSmall.copy(letterSpacing = 0.15.sp),
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            val totalItems = shownButtons.size
+            val rowStridePx = computeReorderRowStridePx(
+                columnHeightPx = toolbarColumnHeightPx,
+                itemCount = totalItems,
+                spacingPx = rowSpacingPx,
+                fallbackStridePx = fallbackStridePx
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { clip = false }
+                    .onGloballyPositioned { coords ->
+                        if (coords.size.height > 0) toolbarColumnHeightPx = coords.size.height.toFloat()
+                    }
+                    .pointerInput(Unit) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { offset ->
+                                val currentItems = currentShownToolbarItems()
+                                if (currentItems.isEmpty()) return@detectDragGesturesAfterLongPress
+                                val stride = computeReorderRowStridePx(
+                                    columnHeightPx = toolbarColumnHeightPx,
+                                    itemCount = currentItems.size,
+                                    spacingPx = rowSpacingPx,
+                                    fallbackStridePx = fallbackStridePx
+                                )
+                                val hitIndex = (offset.y / stride).toInt().coerceIn(0, currentItems.lastIndex)
+                                draggingToolbarId = currentItems[hitIndex]
+                                toolbarFingerY = offset.y
+                                toolbarGrabOffsetY = offset.y - hitIndex * stride
+                                setScrollEnabled(false)
+                                HapticsEngine.tick(context, view, latestSettings)
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                val id = draggingToolbarId ?: return@detectDragGesturesAfterLongPress
+                                toolbarFingerY += dragAmount.y
+                                val currentItems = currentShownToolbarItems()
+                                if (currentItems.isEmpty()) return@detectDragGesturesAfterLongPress
+                                val stride = computeReorderRowStridePx(
+                                    columnHeightPx = toolbarColumnHeightPx,
+                                    itemCount = currentItems.size,
+                                    spacingPx = rowSpacingPx,
+                                    fallbackStridePx = fallbackStridePx
+                                )
+                                val rowHeightPx = (stride - rowSpacingPx).coerceAtLeast(1f)
+                                val currentIndex = currentItems.indexOf(id)
+                                if (currentIndex >= 0) {
+                                    val cardCenterY = (toolbarFingerY - toolbarGrabOffsetY) + rowHeightPx * 0.5f
+                                    val targetIndex = (cardCenterY / stride).toInt().coerceIn(0, currentItems.lastIndex)
+                                    if (targetIndex != currentIndex) {
+                                        val targetId = currentItems[targetIndex]
+                                        val nextList = reorderListItem(workingToolbarItems, id, targetId)
+                                        if (nextList != null) {
+                                            workingToolbarItems = nextList
+                                            saveOrder(nextList)
+                                            HapticsEngine.tick(context, view, latestSettings)
                                         }
-                                        if (nextOrder != latestOrder) order = nextOrder
-                                    },
-                                    onDragEnd = { saveOrder(order) },
-                                    onDragCancel = { saveOrder(order) }
+                                    }
+                                }
+                            },
+                            onDragEnd = {
+                                if (draggingToolbarId != null) {
+                                    saveOrder(workingToolbarItems)
+                                    draggingToolbarId = null
+                                    toolbarFingerY = 0f
+                                    toolbarGrabOffsetY = 0f
+                                    setScrollEnabled(true)
+                                }
+                            },
+                            onDragCancel = {
+                                if (draggingToolbarId != null) {
+                                    saveOrder(workingToolbarItems)
+                                    draggingToolbarId = null
+                                    toolbarFingerY = 0f
+                                    toolbarGrabOffsetY = 0f
+                                    setScrollEnabled(true)
+                                }
+                            }
+                        )
+                    },
+                verticalArrangement = Arrangement.spacedBy(rowSpacing)
+            ) {
+                shownButtons.forEachIndexed { index, id ->
+                    val def = byId[id] ?: return@forEachIndexed
+                    val visible = id !in hidden
+                    val isDragging = draggingToolbarId == id
+                    val slotTopY = index * rowStridePx
+                    val visualOffsetY = if (isDragging) (toolbarFingerY - toolbarGrabOffsetY - slotTopY) else 0f
+                    val cardShape = groupCardShape(index, totalItems, outerCorner = 24.dp, innerCorner = 6.dp)
+
+                    key(id) {
+                        Surface(
+                            modifier = Modifier
+                                .zIndex(if (isDragging) 10f else 0f)
+                                .graphicsLayer {
+                                    translationY = visualOffsetY
+                                    val s = if (isDragging) 1.025f else 1f
+                                    scaleX = s
+                                    scaleY = s
+                                    shadowElevation = 0f
+                                    clip = false
+                                }
+                                .fillMaxWidth(),
+                            shape = cardShape,
+                            color = cs.surfaceBright,
+                            shadowElevation = 0.dp,
+                            tonalElevation = 0.dp
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(Modifier.size(40.dp).clip(CircleShape).background(if (visible) cs.secondaryContainer else cs.surfaceContainerHighest), contentAlignment = Alignment.Center) {
+                                    val tint = if (visible) cs.onSecondaryContainer else cs.outline
+                                    when {
+                                        def.slot != null && def.icon != null -> SlotIcon(def.slot, tint, 20.dp) { Icon(def.icon, null, tint = tint, modifier = Modifier.size(20.dp)) }
+                                        def.spec != null -> SpecIcon(def.spec, tint, 20.dp)
+                                        def.icon != null -> Icon(def.icon, null, tint = tint, modifier = Modifier.size(20.dp))
+                                    }
+                                }
+                                Text(
+                                    tr(def.title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                                    color = if (visible) cs.onSurface else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(Icons.Rounded.DragIndicator, "Press and hold to drag", tint = cs.outline, modifier = Modifier.padding(end = 4.dp))
+                                Switch(
+                                    checked = visible,
+                                    onCheckedChange = { on -> Toolbar.setHidden(context, if (on) hidden - id else hidden + id) }
                                 )
                             }
-                        ) { Icon(Icons.Rounded.DragIndicator, "Press and hold to drag") }
-                        Switch(
-                            checked = visible,
-                            onCheckedChange = { on -> Toolbar.setHidden(context, if (on) hidden - id else hidden + id) }
-                        )
+                        }
                     }
                 }
             }
         }
     }
-    val editLabels = linkedMapOf(
-        "home" to "Start of line", "end" to "End of line", "select_all" to "Select all",
-        "up" to "Up arrow", "left" to "Left arrow", "resize" to "Resize keyboard",
-        "right" to "Right arrow", "down" to "Down arrow", "cut" to "Cut",
-        "copy" to "Copy", "paste" to "Paste", "undo" to "Undo",
-        "redo" to "Redo"
-    )
-    var editOrder by remember(settings.editBarOrder) {
-        val stored = settings.editBarOrderList
-        mutableStateOf(stored.filter { it in editLabels } + editLabels.keys.filter { it !in stored })
-    }
-    val latestEditOrder by rememberUpdatedState(editOrder)
+
     val editHidden = settings.editBarHiddenSet
     val editIcons = mapOf(
         "home" to Icons.Rounded.FirstPage, "end" to Icons.Rounded.LastPage,
-        "select_all" to Icons.Rounded.SelectAll, "resize" to Icons.Rounded.CropFree,
+        "select_all" to Icons.Rounded.SelectAll, "deselect_all" to DeselectAllIcon,
+        "resize" to Icons.Rounded.CropFree,
         "up" to Icons.Rounded.KeyboardArrowUp, "left" to Icons.Rounded.KeyboardArrowLeft,
         "right" to Icons.Rounded.KeyboardArrowRight, "down" to Icons.Rounded.KeyboardArrowDown,
         "cut" to Icons.Rounded.ContentCut, "copy" to Icons.Rounded.ContentCopy,
         "paste" to Icons.Rounded.ContentPaste, "undo" to Icons.AutoMirrored.Rounded.Undo,
         "redo" to Icons.AutoMirrored.Rounded.Redo
     )
-    fun saveEditOrder(ids: List<String>) = KeyboardPrefs.edit(context) { putString("edit_bar_order", ids.joinToString(",")) }
-    val shownEdit = editOrder.filter { id -> hit("Action bar", "Editing bar", "Choose which editing controls appear", editLabels[id]) }
+
+    fun currentShownEditItems(): List<String> {
+        val queryNow = latestQuery
+        return workingEditItems.filter { id ->
+            queryNow.isBlank() || listOf("Action bar", "Editing bar", "Choose which editing controls appear", editLabels[id]).any { t ->
+                t != null && (t.contains(queryNow, true) || tr(t).contains(queryNow, true))
+            }
+        }
+    }
+
+    val shownEdit = workingEditItems.filter { id -> hit("Action bar", "Editing bar", "Choose which editing controls appear", editLabels[id]) }
+
     if (shownEdit.isNotEmpty()) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
@@ -649,13 +868,117 @@ internal fun ToolbarPage(settings: KeyboardSettings) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            SettingsSection(title = null) {
-                shownEdit.forEach { id ->
+            val totalEditItems = shownEdit.size
+            val editRowStridePx = computeReorderRowStridePx(
+                columnHeightPx = editColumnHeightPx,
+                itemCount = totalEditItems,
+                spacingPx = rowSpacingPx,
+                fallbackStridePx = fallbackStridePx
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { clip = false }
+                    .onGloballyPositioned { coords ->
+                        if (coords.size.height > 0) editColumnHeightPx = coords.size.height.toFloat()
+                    }
+                    .pointerInput(Unit) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { offset ->
+                                val currentItems = currentShownEditItems()
+                                if (currentItems.isEmpty()) return@detectDragGesturesAfterLongPress
+                                val stride = computeReorderRowStridePx(
+                                    columnHeightPx = editColumnHeightPx,
+                                    itemCount = currentItems.size,
+                                    spacingPx = rowSpacingPx,
+                                    fallbackStridePx = fallbackStridePx
+                                )
+                                val hitIndex = (offset.y / stride).toInt().coerceIn(0, currentItems.lastIndex)
+                                draggingEditId = currentItems[hitIndex]
+                                editFingerY = offset.y
+                                editGrabOffsetY = offset.y - hitIndex * stride
+                                setScrollEnabled(false)
+                                HapticsEngine.tick(context, view, latestSettings)
+                            },
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                val id = draggingEditId ?: return@detectDragGesturesAfterLongPress
+                                editFingerY += dragAmount.y
+                                val currentItems = currentShownEditItems()
+                                if (currentItems.isEmpty()) return@detectDragGesturesAfterLongPress
+                                val stride = computeReorderRowStridePx(
+                                    columnHeightPx = editColumnHeightPx,
+                                    itemCount = currentItems.size,
+                                    spacingPx = rowSpacingPx,
+                                    fallbackStridePx = fallbackStridePx
+                                )
+                                val rowHeightPx = (stride - rowSpacingPx).coerceAtLeast(1f)
+                                val currentIndex = currentItems.indexOf(id)
+                                if (currentIndex >= 0) {
+                                    val cardCenterY = (editFingerY - editGrabOffsetY) + rowHeightPx * 0.5f
+                                    val targetIndex = (cardCenterY / stride).toInt().coerceIn(0, currentItems.lastIndex)
+                                    if (targetIndex != currentIndex) {
+                                        val targetId = currentItems[targetIndex]
+                                        val nextList = reorderListItem(workingEditItems, id, targetId)
+                                        if (nextList != null) {
+                                            workingEditItems = nextList
+                                            saveEditOrder(nextList)
+                                            HapticsEngine.tick(context, view, latestSettings)
+                                        }
+                                    }
+                                }
+                            },
+                            onDragEnd = {
+                                if (draggingEditId != null) {
+                                    saveEditOrder(workingEditItems)
+                                    draggingEditId = null
+                                    editFingerY = 0f
+                                    editGrabOffsetY = 0f
+                                    setScrollEnabled(true)
+                                }
+                            },
+                            onDragCancel = {
+                                if (draggingEditId != null) {
+                                    saveEditOrder(workingEditItems)
+                                    draggingEditId = null
+                                    editFingerY = 0f
+                                    editGrabOffsetY = 0f
+                                    setScrollEnabled(true)
+                                }
+                            }
+                        )
+                    },
+                verticalArrangement = Arrangement.spacedBy(rowSpacing)
+            ) {
+                shownEdit.forEachIndexed { index, id ->
                     val visible = id !in editHidden
+                    val isDragging = draggingEditId == id
+                    val slotTopY = index * editRowStridePx
+                    val visualOffsetY = if (isDragging) (editFingerY - editGrabOffsetY - slotTopY) else 0f
+                    val cardShape = groupCardShape(index, totalEditItems, outerCorner = 24.dp, innerCorner = 6.dp)
+
                     key(id) {
-                        GroupItem {
+                        Surface(
+                            modifier = Modifier
+                                .zIndex(if (isDragging) 10f else 0f)
+                                .graphicsLayer {
+                                    translationY = visualOffsetY
+                                    val s = if (isDragging) 1.025f else 1f
+                                    scaleX = s
+                                    scaleY = s
+                                    shadowElevation = 0f
+                                    clip = false
+                                }
+                                .fillMaxWidth(),
+                            shape = cardShape,
+                            color = cs.surfaceBright,
+                            shadowElevation = 0.dp,
+                            tonalElevation = 0.dp
+                        ) {
                             Row(
-                                Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
@@ -672,30 +995,7 @@ internal fun ToolbarPage(settings: KeyboardSettings) {
                                     color = if (visible) cs.onSurface else cs.onSurfaceVariant,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
-                                IconButton(
-                                    onClick = {},
-                                    modifier = Modifier.size(48.dp).pointerInput(id) {
-                                        var distance = 0f
-                                        val threshold = with(density) { 54.dp.toPx() }
-                                        detectDragGesturesAfterLongPress(
-                                            onDrag = { change, delta ->
-                                                change.consume()
-                                                distance += delta.y
-                                                var nextOrder = latestEditOrder
-                                                while (distance >= threshold || distance <= -threshold) {
-                                                    val from = nextOrder.indexOf(id)
-                                                    val to = (from + if (distance > 0) 1 else -1).coerceIn(0, nextOrder.lastIndex)
-                                                    if (from == to) break
-                                                    nextOrder = nextOrder.toMutableList().also { java.util.Collections.swap(it, from, to) }
-                                                    distance += if (distance > 0) -threshold else threshold
-                                                }
-                                                if (nextOrder != latestEditOrder) editOrder = nextOrder
-                                            },
-                                            onDragEnd = { saveEditOrder(editOrder) },
-                                            onDragCancel = { saveEditOrder(editOrder) }
-                                        )
-                                    }
-                                ) { Icon(Icons.Rounded.DragIndicator, "Press and hold to drag") }
+                                Icon(Icons.Rounded.DragIndicator, "Press and hold to drag", tint = cs.outline, modifier = Modifier.padding(end = 4.dp))
                                 Switch(checked = visible, onCheckedChange = { on ->
                                     KeyboardPrefs.edit(context) {
                                         val next = if (on) editHidden - id else editHidden + id
@@ -719,36 +1019,65 @@ internal fun ToolbarPage(settings: KeyboardSettings) {
     }
 }
 
-/** Emoji styles: the system set, built-in picture sets and a custom font. Each card shows a sample. */
+/** Emoji styles: the system set, all discovered built-in packs (sprites & .ttf fonts), and a custom font. */
 @Composable
 internal fun EmojiStylePicker(settings: KeyboardSettings, onCustom: () -> Unit) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val font = remember(settings.emojiFontVersion) { FontRepository.emoji(context, settings.emojiFontVersion) }
-    val options = listOf(EmojiStyles.SYSTEM to "System") + EmojiStyles.builtIn.map { it.first to it.second } +
-        listOf(EmojiStyles.SAMSUNG to "Samsung Emoji", EmojiStyles.CUSTOM to "Custom font…")
+    val packs = remember(context) { EmojiStyles.builtIn(context) }
+    val catalogCount = EmojiCatalog.categories.sumOf { it.items.size }
+    val packCounts by produceState(initialValue = emptyMap<String, Int>(), packs, catalogCount) {
+        value = withContext(Dispatchers.Default) {
+            packs.associate { p -> p.id to EmojiStyles.emojiCount(context, p) }
+        }
+    }
+    val activeStyle = EmojiStyles.normalizeStyle(settings.emojiStyle)
+
+    data class StyleOption(val id: String, val title: String, val countLabel: String)
+    val options = buildList {
+        add(StyleOption(EmojiStyles.SYSTEM, tr("System"), if (catalogCount > 0) "$catalogCount emojis" else tr("Device default")))
+        for (p in packs) {
+            val n = packCounts[p.id] ?: 0
+            val label = if (n > 0) "$n emojis" else p.license
+            add(StyleOption(p.id, p.title, label))
+        }
+        add(StyleOption(EmojiStyles.CUSTOM, tr("Custom font…"), if (settings.emojiFontVersion != 0L) tr("Imported .ttf") else tr("Pick a .ttf file")))
+    }
+
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        options.forEach { (id, title) ->
-            val sel = settings.emojiStyle == id
+        options.forEach { opt ->
+            val sel = activeStyle == opt.id
             Column(
-                Modifier.width(132.dp).clip(RoundedCornerShape(if (sel) 26.dp else 16.dp))
+                Modifier.width(142.dp).clip(RoundedCornerShape(if (sel) 26.dp else 16.dp))
                     .background(if (sel) cs.primaryContainer else cs.surfaceContainerHigh)
                     .clickable {
-                        if (id == EmojiStyles.CUSTOM && settings.emojiFontVersion == 0L) onCustom()
-                        else KeyboardPrefs.edit(context) { putString("emoji_style", id) }
+                        if (opt.id == EmojiStyles.CUSTOM && settings.emojiFontVersion == 0L) onCustom()
+                        else KeyboardPrefs.edit(context) { putString("emoji_style", opt.id) }
                     }
                     .padding(10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    listOf("😀", "😍", "🐱", "🍕").forEach { EmojiGlyph(it, 26.dp, id, font) }
+                    listOf("😀", "😍", "👍🏽", "🍕").forEach {
+                        EmojiGlyph(it, 26.dp, opt.id, font, customFontVersion = settings.emojiFontVersion)
+                    }
                 }
                 Text(
-                    title, style = MaterialTheme.typography.labelLarge, color = if (sel) cs.onPrimaryContainer else cs.onSurface,
-                    maxLines = 2, minLines = 2
+                    opt.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (sel) cs.onPrimaryContainer else cs.onSurface,
+                    maxLines = 2,
+                    minLines = 2
+                )
+                Text(
+                    opt.countLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (sel) cs.onPrimaryContainer.copy(alpha = 0.78f) else cs.onSurfaceVariant,
+                    maxLines = 1
                 )
             }
         }
@@ -868,14 +1197,15 @@ private const val MY_WORDS_SHOWN = 200
 internal fun MyWordsPage(settings: KeyboardSettings) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
-    val langs = Languages.enabled(settings)
-    var langId by remember { mutableStateOf(langs.firstOrNull { it.id != "ru" && it.id != "en" }?.id ?: langs.firstOrNull()?.id.orEmpty()) }
-    val lang = langs.firstOrNull { it.id == langId } ?: langs.firstOrNull() ?: return
+    val langs = remember(settings.languages, settings.langLayouts, Languages.extra) { Languages.enabled(settings) }
+    val lang = rememberActiveLanguage(settings)
+    val activeLabel = lang.activeDisplayLabel()
     val code = lang.dict ?: lang.id
     var all by remember { mutableStateOf(WordPredictorEngine.readMyWords(context)) }
     var adding by remember { mutableStateOf(false) }
     var editingWord by remember { mutableStateOf<String?>(null) }
     var confirmClear by remember { mutableStateOf(false) }
+    var confirmClearLearnedWords by remember { mutableStateOf(false) }
     // shortcuts live here too, inside “My dictionary”: on a space they expand into the full text
     var shortcuts by remember { mutableStateOf(WordPredictorEngine.readMyShortcuts(context)) }
     val scope = rememberCoroutineScope()
@@ -919,11 +1249,29 @@ internal fun MyWordsPage(settings: KeyboardSettings) {
     // и новое сохранение появляется ниже, а не всплывает над «Add words»
     var editingShortcut by remember { mutableStateOf<String?>(null) }
     SettingsSection(null) {
-        Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Surface(
                 shape = RoundedCornerShape(50),
-                color = cs.secondaryContainer,
-                modifier = Modifier.align(Alignment.CenterEnd)
+                color = cs.primaryContainer
+            ) {
+                Text(
+                    activeLabel,
+                    Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = cs.secondaryContainer
             ) {
                 Text(
                     tr("Shortcuts: {0}", shortcuts.size) + "  ·  " + tr("Words: {0}", words.size),
@@ -934,57 +1282,111 @@ internal fun MyWordsPage(settings: KeyboardSettings) {
                 )
             }
         }
-        ActionItem(Icons.Rounded.Add, "Add words", lang.spaceLabel, onClick = { adding = true })
-        ActionItem(Icons.Rounded.UploadFile, "Import a dictionary from a file", "A .txt file: words on separate lines or separated by spaces; a Gboard export works too", onClick = {
-            runCatching { fileLauncher.launch(arrayOf("*/*")) }.onFailure {
-                Toast.makeText(context, tr("No file picker app on this phone"), Toast.LENGTH_LONG).show()
+        if (langs.size > 1) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                langs.forEach { l ->
+                    FilterChip(
+                        selected = l.id == lang.id,
+                        onClick = { Languages.setActive(context, l.id) },
+                        label = { Text(l.activeDisplayLabel(), maxLines = 1) }
+                    )
+                }
             }
-        })
-        if (words.isNotEmpty()) ActionItem(Icons.Rounded.DeleteForever, "Delete all words", lang.spaceLabel, onClick = { confirmClear = true })
-        // a large imported dictionary is not shown in full: a long list slows the page down
-        if (q.isBlank() && words.size > MY_WORDS_SHOWN) Text(
-            tr("Showing the latest {0}", MY_WORDS_SHOWN),
-            Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
-            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant
+        }
+        val topCount = if (words.isNotEmpty()) 4 else 3
+        var topIdx = 0
+        ActionItem(Icons.Rounded.Add, "Add words", activeLabel, shape = groupCardShape(topIdx++, topCount), onClick = { adding = true })
+        ActionItem(
+            Icons.Rounded.UploadFile, "Import a dictionary from a file",
+            "A .txt file: words on separate lines or separated by spaces; a Gboard export works too",
+            shape = groupCardShape(topIdx++, topCount),
+            onClick = {
+                runCatching { fileLauncher.launch(arrayOf("*/*")) }.onFailure {
+                    Toast.makeText(context, tr("No file picker app on this phone"), Toast.LENGTH_LONG).show()
+                }
+            }
         )
-        shownWords.forEach { w ->
-            GroupItem(onClick = { editingWord = w }) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(w, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    IconButton(onClick = {
-                        WordPredictorEngine.removeMyWord(context, lang, w)
-                        all = WordPredictorEngine.readMyWords(context)
-                    }) { Icon(Icons.Rounded.Close, tr("Delete")) }
-                }
-            }
-        }
-        // ярлыки (слово, раскрывающееся на пробеле) — внизу, после слов; правка остаётся на своём месте
-        shownShortcuts.forEach { (s, p) ->
-            GroupItem(onClick = { editingShortcut = s }) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(s, style = MaterialTheme.typography.titleMedium, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(p, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (words.isNotEmpty()) ActionItem(Icons.Rounded.DeleteForever, "Delete all words", activeLabel, shape = groupCardShape(topIdx++, topCount), onClick = { confirmClear = true })
+        ActionItem(
+            Icons.Rounded.AutoFixHigh,
+            "Clear learned words",
+            "Suggestions will forget your words and word pairs",
+            shape = groupCardShape(topIdx++, topCount),
+            onClick = { confirmClearLearnedWords = true }
+        )
+    }
+
+    if (shownWords.isNotEmpty() || shownShortcuts.isNotEmpty()) {
+        SettingsSection("Custom words & shortcuts") {
+            val customTotal = shownWords.size + shownShortcuts.size
+            var customIdx = 0
+            // a large imported dictionary is not shown in full: a long list slows the page down
+            if (q.isBlank() && words.size > MY_WORDS_SHOWN) Text(
+                tr("Showing the latest {0}", MY_WORDS_SHOWN),
+                Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
+                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant
+            )
+            shownWords.forEach { w ->
+                GroupItem(onClick = { editingWord = w }, shape = groupCardShape(customIdx++, customTotal)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(w, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        IconButton(onClick = {
+                            WordPredictorEngine.removeMyWord(context, lang, w)
+                            all = WordPredictorEngine.readMyWords(context)
+                        }) { Icon(Icons.Rounded.Close, tr("Delete")) }
                     }
-                    IconButton(onClick = {
-                        WordPredictorEngine.removeMyShortcut(context, s)
-                        shortcuts = WordPredictorEngine.readMyShortcuts(context)
-                    }) { Icon(Icons.Rounded.Close, tr("Delete")) }
+                }
+            }
+            shownShortcuts.forEach { (s, p) ->
+                GroupItem(onClick = { editingShortcut = s }, shape = groupCardShape(customIdx++, customTotal)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(s, style = MaterialTheme.typography.titleMedium, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(p, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        IconButton(onClick = {
+                            WordPredictorEngine.removeMyShortcut(context, s)
+                            shortcuts = WordPredictorEngine.readMyShortcuts(context)
+                        }) { Icon(Icons.Rounded.Close, tr("Delete")) }
+                    }
                 }
             }
         }
+    }
+
+    if (confirmClearLearnedWords) {
+        AlertDialog(
+            onDismissRequest = { confirmClearLearnedWords = false },
+            icon = { Icon(Icons.Rounded.RestartAlt, null) },
+            title = { Text(tr("Clear the dictionary?")) },
+            text = { Text(tr("All learned words will be deleted.")) },
+            confirmButton = {
+                Button(onClick = {
+                    confirmClearLearnedWords = false
+                    WordPredictorEngine.clearUserData()
+                    CjkUser.clear()
+                    Toast.makeText(context, tr("Done"), Toast.LENGTH_SHORT).show()
+                }) { Text(tr("Clear")) }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearLearnedWords = false }) { Text(tr("Cancel")) } }
+        )
     }
     if (confirmClear) {
         AlertDialog(
             onDismissRequest = { confirmClear = false },
             title = { Text(tr("Delete all words?")) },
-            text = { Text(tr("My dictionary for “{0}” will be emptied", lang.spaceLabel)) },
+            text = { Text(tr("My dictionary for “{0}” will be emptied", activeLabel)) },
             confirmButton = {
                 Button(onClick = {
                     confirmClear = false

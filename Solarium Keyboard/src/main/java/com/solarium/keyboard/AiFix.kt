@@ -416,7 +416,11 @@ object AiFix {
         } catch (e: Throwable) {
             throw Skip(tr("On-phone correction failed"))
         }
-        return result.results.firstOrNull()?.text?.trim()?.takeIf { it.isNotEmpty() } ?: text
+        val fixText = result.results.firstOrNull()?.text?.trim()?.takeIf { it.isNotEmpty() }
+        if (fixText == null || fixText == text) {
+            throw Skip(tr("On-phone correction produced no change"))
+        }
+        return fixText
     }
 
     // ------------------------------------------------------------------ Claude (Anthropic SDK)

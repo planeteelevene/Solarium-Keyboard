@@ -148,8 +148,71 @@ import kotlin.math.sqrt
 
 private val OFFER_BREAKERS = setOf(KeyType.CHARACTER, KeyType.SPACE, KeyType.BACKSPACE, KeyType.ENTER)
 
-private val PAIRS = mapOf('(' to ')', '[' to ']', '{' to '}', '«' to '»', '"' to '”', '\'' to '’')
-private val OPEN_PAIRS = mapOf('(' to ')', '[' to ']', '{' to '}', '«' to '»', '“' to '”', '‘' to '’')
+internal val AUTO_PAIRS = mapOf(
+    '(' to ')',
+    '[' to ']',
+    '{' to '}',
+    '«' to '»',
+    '<' to '>',
+    '‹' to '›',
+    '"' to '"',
+    '\'' to '\'',
+    '“' to '”',
+    '‘' to '’'
+)
+internal val AUTO_PAIR_CLOSERS = AUTO_PAIRS.values.toSet()
+private val SINGLE_QUOTE_OPENERS = setOf('\'', '‘')
+private val SINGLE_QUOTE_PREFIX_OPENERS = setOf('(', '[', '{', '«', '<', '‹', '"', '“')
+
+internal sealed class AutoPairAction {
+    data object Bypass : AutoPairAction()
+    data object SkipClosing : AutoPairAction()
+    data class InsertPair(val open: Char, val close: Char) : AutoPairAction()
+}
+
+internal fun shouldAutoPairSingleQuote(beforeChar: Char?): Boolean {
+    if (beforeChar == null) return true
+    if (beforeChar.isLetterOrDigit()) return false
+    return beforeChar.isWhitespace() || beforeChar in SINGLE_QUOTE_PREFIX_OPENERS
+}
+
+internal fun resolveAutoPairAction(ch: Char, beforeChar: Char?, afterChar: Char?): AutoPairAction {
+    // Apostrophe/contraction guard: single quotes (' or ‘) immediately after a letter or digit
+    // bypass paired-symbol logic completely and insert a single character.
+    if (ch in SINGLE_QUOTE_OPENERS) {
+        if (beforeChar != null && beforeChar.isLetterOrDigit()) return AutoPairAction.Bypass
+        if (ch in AUTO_PAIR_CLOSERS && afterChar == ch) return AutoPairAction.SkipClosing
+        val close = AUTO_PAIRS[ch]
+        if (close != null && shouldAutoPairSingleQuote(beforeChar)) {
+            return AutoPairAction.InsertPair(ch, close)
+        }
+        return AutoPairAction.Bypass
+    }
+    // Overtype / skip-closing matches strictly the exact closing character (" -> ", ” -> ”, ’ -> ’, ) -> ), etc.).
+    if (ch in AUTO_PAIR_CLOSERS && afterChar == ch) {
+        return AutoPairAction.SkipClosing
+    }
+    val close = AUTO_PAIRS[ch]
+    if (close != null) return AutoPairAction.InsertPair(ch, close)
+    return AutoPairAction.Bypass
+}
+
+internal fun isEmptyAutoPair(beforeChar: Char?, afterChar: Char?): Boolean =
+    beforeChar != null && afterChar != null && AUTO_PAIRS[beforeChar] == afterChar
+
+/**
+ * Determines the symbols page after committing a symbol or alternate-page key:
+ * - When [keepSymbolPagesOpen] is true (or in numeric-only fields), remain on the current page.
+ * - When false, return to the primary alphabet layout (page 0).
+ */
+internal fun nextSymbolsPageAfterCommit(
+    currentPage: Int,
+    keepSymbolPagesOpen: Boolean,
+    isNumericField: Boolean = false
+): Int {
+    if (currentPage == 0) return 0
+    return if (keepSymbolPagesOpen || isNumericField) currentPage else 0
+}
 
 /** The input field could not be determined — keep the symbols page until the nearest window restart. */
 private const val KEEP_PAGE_ANY_FIELD = "*"
@@ -440,6 +503,7 @@ class ComposeKeyboardService : InputMethodService(),
         super.onCreate()
         window?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
         CrashLog.install(this)
+        EmojiCompatSupport.ensureInit(this)
         savedStateController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         KeyboardPrefs.ensureInit(this)
@@ -451,7 +515,7 @@ class ComposeKeyboardService : InputMethodService(),
         PluginRepository.ensureLoaded(this)
         // the language we finished with last time
         val enabled = Languages.enabled(settings)
-        kb.language = dataPrefs().getString("last_language", null)?.let { id -> enabled.firstOrNull { it.id == id } } ?: enabled.first()
+        kb.language = Languages.active(this, settings)
         WordPredictorEngine.onDictionaryLoaded = { if (composing.isEmpty() || precomputedFor != composing) schedulePredictions() }
         // Refresh the composing word when the system spell checker reports a misspelling.
         SystemSpell.onResult = { w ->
@@ -513,6 +577,28 @@ class ComposeKeyboardService : InputMethodService(),
                 if (ScriptHost.has("shift")) ScriptHost.emit("shift", scriptShift())
             }
         }
+        serviceScope.launch {
+            androidx.compose.runtime.snapshotFlow { settings.languages to Languages.activeVersion }.collect {
+                val desired = Languages.active(this@ComposeKeyboardService, settings)
+                if (desired != kb.language) {
+                    kb.language = desired
+                    WordPredictorEngine.prepare(this@ComposeKeyboardService, desired)
+                    Cjk.prepare(this@ComposeKeyboardService, desired)
+                    Subtypes.register(this@ComposeKeyboardService, Languages.enabled(settings))
+                    Subtypes.switchTo(this@ComposeKeyboardService, desired)
+                    schedulePredictions()
+                }
+            }
+        }
+        // Persistent descendant-aware MediaStore screenshot observer tied to service onCreate/onDestroy lifecycle
+        ClipStore.watch(this, settings, ::onScreenshot)
+        serviceScope.launch {
+            androidx.compose.runtime.snapshotFlow {
+                Triple(settings.clipScreenshots, settings.clipboardHistory, settings.incognito)
+            }.collect {
+                ClipStore.watch(this@ComposeKeyboardService, settings, ::onScreenshot)
+            }
+        }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
@@ -524,14 +610,24 @@ class ComposeKeyboardService : InputMethodService(),
         if (ScriptHost.has("device")) ScriptHost.emit("device", ScriptHost.device())
     }
 
-    /** New screenshot: goes into the clipboard history and, if fresh, gets a paste offer above the keyboard. */
-    private fun onScreenshot(uri: Uri, mime: String, at: Long) {
+    /** New screenshot: copied into cacheDir/clipboard_screenshots/, exposed via FileProvider, and added to clipboard history. */
+    private fun onScreenshot(uri: Uri, mime: String, at: Long, id: Long) {
         val s = settings
         if (!s.clipboardHistory || !s.clipScreenshots || s.incognito) return
         serviceScope.launch {
-            val entry = ClipImages.save(this@ComposeKeyboardService, uri, mime, at) ?: return@launch
+            var entry = ClipImages.saveScreenshot(this@ComposeKeyboardService, uri, mime, at, id)
+            if (entry == null) {
+                delay(500L)
+                entry = ClipImages.saveScreenshot(this@ComposeKeyboardService, uri, mime, at, id)
+            }
+            if (entry == null) return@launch
             if (kb.clipboard.contains(entry) || kb.pinnedClips.contains(entry)) return@launch
-            addClip(entry, at)
+            addClip(entry, System.currentTimeMillis())
+            runCatching {
+                val clipUri = FileProvider.getUriForFile(this@ComposeKeyboardService, "$packageName.fileprovider", ClipImages.file(entry))
+                val clipData = android.content.ClipData.newUri(contentResolver, "Screenshot", clipUri)
+                clipboardManager?.setPrimaryClip(clipData)
+            }
         }
     }
 
@@ -541,10 +637,14 @@ class ComposeKeyboardService : InputMethodService(),
     private var floatRect: android.graphics.Rect? = null
     private var modKeyboardRect: android.graphics.Rect? = null
     private var modCardRect: android.graphics.Rect? = null
+    /** Top edge Y of the docked keyboard Surface inside the IME window (below the transparent toast headroom). */
+    private var keyboardTopPx: Int = 0
 
     /**
       * Floating keyboard: the app isn't squeezed or shifted (the keyboard is "zero height" to it),
       * and touches are caught only on the card itself — outside it they go to the app.
+      * Docked keyboard: excludes the transparent action-toast headroom strip above the keyboard from
+      * content/visible/touchable insets so touches pass straight through to the app underneath.
      */
     override fun onComputeInsets(outInsets: InputMethodService.Insets) {
         super.onComputeInsets(outInsets)
@@ -566,11 +666,20 @@ class ComposeKeyboardService : InputMethodService(),
             modCardRect?.let { outInsets.touchableRegion.union(it) }
             return
         }
-        val r = floatRect ?: return
-        outInsets.contentTopInsets = h
-        outInsets.visibleTopInsets = h
-        outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION
-        outInsets.touchableRegion.set(r)
+        val r = floatRect
+        if (r != null) {
+            outInsets.contentTopInsets = h
+            outInsets.visibleTopInsets = h
+            outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_REGION
+            outInsets.touchableRegion.set(r)
+            return
+        }
+        if (keyboardTopPx > 0) {
+            val top = keyboardTopPx.coerceIn(0, h)
+            outInsets.contentTopInsets = top
+            outInsets.visibleTopInsets = top
+            outInsets.touchableInsets = InputMethodService.Insets.TOUCHABLE_INSETS_CONTENT
+        }
     }
 
     /** Surface against the blur flicker (see BlurGuard); exists only on Android 16+. */
@@ -616,6 +725,12 @@ class ComposeKeyboardService : InputMethodService(),
                         modKeyboardRect = keyboard
                         modCardRect = card
                         inputView?.requestLayout()
+                    }
+                }, onKeyboardTop = { top ->
+                    if (top != keyboardTopPx) {
+                        keyboardTopPx = top
+                        inputView?.requestLayout()
+                        if (blurRadius > 0) applyWindowColors()
                     }
                 })
               }
@@ -748,6 +863,7 @@ class ComposeKeyboardService : InputMethodService(),
         autoSpace = false
         // the "Undo" AI edit applies only to this field and this showing of the keyboard
         clearAiUndo()
+        kb.dismissActionToast()
         if (kb.panel == ActivePanel.VOICE) voice.stop()
         WordPredictorEngine.flush()
         ScriptHost.emit("finish")
@@ -803,6 +919,7 @@ class ComposeKeyboardService : InputMethodService(),
         voice.stop()
         kb.panel = ActivePanel.KEYBOARD
         kb.toolbarOpen = false
+        kb.dismissActionToast()
         WordPredictorEngine.flush()
         moveLifecycle(Lifecycle.State.CREATED)
         ScriptHost.emit("hide")
@@ -841,7 +958,8 @@ class ComposeKeyboardService : InputMethodService(),
         runCatching {
             val blur = Build.VERSION.SDK_INT >= 31 && blurRadius > 0
             blurGuard?.let { g -> (if (blur) View.VISIBLE else View.GONE).let { v -> if (g.visibility != v) g.visibility = v } }
-            val bg = if (blur) Triple(blurRadius, blurTint, blurCornerDp) else 0
+            val blurTopInset = if (blur && floatRect == null) keyboardTopPx.coerceAtLeast(0) else 0
+            val bg = if (blur) listOf(blurRadius, blurTint, blurCornerDp, blurTopInset) else 0
             if (w !== appliedWindow) {
                 // once per window: a second call re-distributes the window insets, and the keyboard shifted for a frame
                 WindowCompat.setDecorFitsSystemWindows(w, false)
@@ -865,8 +983,11 @@ class ComposeKeyboardService : InputMethodService(),
                         // and the system rounds the blur along it (otherwise it sticks out past the keyboard corners)
                         cornerRadius = r
                     }
-                    blurDrawable = shape
-                    w.setBackgroundDrawable(shape)
+                    val drawable: android.graphics.drawable.Drawable = if (blurTopInset > 0) {
+                        android.graphics.drawable.InsetDrawable(shape, 0, blurTopInset, 0, 0)
+                    } else shape
+                    blurDrawable = drawable
+                    w.setBackgroundDrawable(drawable)
                     w.setBackgroundBlurRadius(blurRadius)
                 } else {
                     blurDrawable = null
@@ -988,9 +1109,13 @@ class ComposeKeyboardService : InputMethodService(),
         lastActionWasSpace = false
         lastCommittedWord = ""
         lastTypedChar = null
-        // the language may have been switched off in settings
-        val enabled = Languages.enabled(settings)
-        if (enabled.none { it == kb.language }) kb.language = enabled.first()
+        // sync with active/enabled language (it may have changed in settings)
+        val activeLang = Languages.active(this, settings)
+        if (activeLang != kb.language) {
+            kb.language = activeLang
+            WordPredictorEngine.prepare(this, activeLang)
+            Cjk.prepare(this, activeLang)
+        }
         expSelStart = info?.initialSelStart ?: -1
         expSelEnd = info?.initialSelEnd ?: -1
         val imeOptions = info?.imeOptions ?: 0
@@ -999,7 +1124,7 @@ class ComposeKeyboardService : InputMethodService(),
         if (!restarting) {
             toolsAfterPanel = false
             kb.panel = ActivePanel.KEYBOARD
-            kb.toolbarOpen = false
+            kb.toolbarOpen = true
             kb.toolsDismissed = false
             kb.translatorInput = ""
             kb.translatorCursor = 0
@@ -1404,8 +1529,7 @@ class ComposeKeyboardService : InputMethodService(),
             delay(24L)
             val touches = touchesOf(word)
             val shortcut = if (word.isNotEmpty()) PluginRepository.shortcuts[word] ?: PluginRepository.shortcuts[word.lowercase()] else null
-            val personalShortcut = if (word.isNotEmpty() && shortcut == null) WordPredictorEngine.personalShortcuts[word] ?: WordPredictorEngine.personalShortcuts[word.lowercase()] else null
-            val myShortcut = if (word.isNotEmpty() && shortcut == null && personalShortcut == null) WordPredictorEngine.myShortcuts[word] ?: WordPredictorEngine.myShortcuts[word.lowercase()] else null
+            val myShortcut = if (word.isNotEmpty() && shortcut == null) WordPredictorEngine.myShortcuts[word] ?: WordPredictorEngine.myShortcuts[word.lowercase()] else null
             val prev2 = if (flags.isPassword) "" else wordBeforePrevious(prev)
             val extra = if (ScriptHost.has("suggest")) ScriptHost.suggestions(word, prev) else emptyList()
             val snap = withContext(Dispatchers.Default) {
@@ -1421,12 +1545,25 @@ class ComposeKeyboardService : InputMethodService(),
                 // a plugin shortcut is shown as the primary suggestion
                 val expanded = PluginTemplates.expand(shortcut, clipboard = firstTextClip())
                 chips[1] = SuggestionChipModel("➜ " + expanded.replace('\n', ' ').take(24), expanded, isPrimary = true, isKeepExact = true)
-            } else if (personalShortcut != null) {
-                // a shortcut from the Android personal dictionary
-                chips[1] = SuggestionChipModel("➜ " + personalShortcut.take(24), personalShortcut, isPrimary = true, isKeepExact = true)
             } else if (myShortcut != null) {
                 // a shortcut from the keyboard settings: a tap expands it, a space will expand it itself
                 chips[1] = SuggestionChipModel("➜ " + myShortcut.replace('\n', ' ').take(24), myShortcut, isPrimary = true, isKeepExact = true)
+            }
+            if (settings.liveGrammarPills && word.isEmpty()) {
+                val ic = currentInputConnection
+                if (ic != null) {
+                    val contextText = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
+                    val pill = GrammarAndAutocorrectProcessor.findGrammarPill(contextText, true)
+                    if (pill != null) {
+                        chips[1] = SuggestionChipModel(
+                            displayText = "✦ " + pill.label,
+                            commitWord = pill.replacementText,
+                            isPrimary = true,
+                            isGrammar = true,
+                            originalGrammarText = pill.originalText
+                        )
+                    }
+                }
             }
             kb.suggestions = chips
             precomputed = snap.autoCorrection
@@ -1586,7 +1723,7 @@ class ComposeKeyboardService : InputMethodService(),
             icCommit(ic, "$composing ")
         }
         glideWord = false
-        if (ch != null && (ch == '"' || settings.autoPair) && tryAutoPair(ic, ch)) return
+        if (ch != null && settings.autoPair && tryAutoPair(ic, ch)) return
         // "--" → "—" (not in passwords, addresses and email: there two hyphens are two hyphens)
         if (ch == '-' && flags.suggestions && settings.dashMerge && mergeDash(ic)) return
         if (flags.directTyping || (!flags.suggestions && (comp == Composer.NONE || Cjk.isCjk(comp)))) {
@@ -1751,14 +1888,22 @@ class ComposeKeyboardService : InputMethodService(),
         schedulePredictions()
     }
 
-    /** "(" inserts "()" and puts the cursor inside; a closing bracket before a matching one just steps over it. */
+    /** "(" inserts "()" and puts the cursor inside; a closing bracket/quote before an exact match steps over it. */
     private fun tryAutoPair(ic: InputConnection, ch: Char): Boolean {
-        if (ch == '"') {
-            val after = ic.getTextAfterCursor(1, 0)?.toString()
-            val close = '”'
-            if (after == close.toString()) {
+        val beforeChar = composing.lastOrNull() ?: runCatching { ic.getTextBeforeCursor(1, 0)?.lastOrNull() }.getOrNull()
+        val afterChar = runCatching { ic.getTextAfterCursor(1, 0)?.firstOrNull() }.getOrNull()
+        return when (val action = resolveAutoPairAction(ch, beforeChar, afterChar)) {
+            AutoPairAction.Bypass -> false
+            AutoPairAction.SkipClosing -> {
                 ic.beginBatchEdit()
                 try {
+                    if (composing.isNotEmpty()) {
+                        learn(lastCommittedWord, composing)
+                        lastCommittedWord = composing
+                        ic.finishComposingText()
+                        composing = ""
+                        composingStart = -1
+                    }
                     val pos = expSelStart
                     if (pos >= 0) {
                         ic.setSelection(pos + 1, pos + 1)
@@ -1772,77 +1917,9 @@ class ComposeKeyboardService : InputMethodService(),
                 } finally {
                     ic.endBatchEdit()
                 }
-                return true
+                true
             }
-            val open = '“'
-            val word = composing
-            if (word.isNotEmpty()) {
-                learn(lastCommittedWord, word)
-                lastCommittedWord = word
-            }
-            ic.beginBatchEdit()
-            try {
-                icCommit(ic, "$word$open$close")
-                val pos = expSelStart
-                if (pos > 0) {
-                    ic.setSelection(pos - 1, pos - 1)
-                    expect(pos - 1)
-                } else {
-                    sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
-                    expectUnknown()
-                }
-                undo = null
-                autoSpace = false
-                schedulePredictions()
-            } finally {
-                ic.endBatchEdit()
-            }
-            return true
-        }
-
-        if (ch == '\'') {
-            val beforeChar = composing.lastOrNull() ?: runCatching { ic.getTextBeforeCursor(1, 0)?.lastOrNull() }.getOrNull()
-            if (beforeChar != null && beforeChar.isLetterOrDigit()) {
-                ic.beginBatchEdit()
-                try {
-                    val word = composing
-                    if (word.isNotEmpty()) {
-                        composing = ""
-                        composingStart = -1
-                        icCommit(ic, "$word’")
-                    } else {
-                        icCommit(ic, "’")
-                    }
-                    undo = null
-                    autoSpace = false
-                    schedulePredictions()
-                } finally {
-                    ic.endBatchEdit()
-                }
-                return true
-            }
-            if (settings.autoPair) {
-                val after = ic.getTextAfterCursor(1, 0)?.toString()
-                val close = '’'
-                if (after == close.toString()) {
-                    ic.beginBatchEdit()
-                    try {
-                        val pos = expSelStart
-                        if (pos >= 0) {
-                            ic.setSelection(pos + 1, pos + 1)
-                            expect(pos + 1)
-                        } else {
-                            sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
-                            expectUnknown()
-                        }
-                        lastTypedChar = ch
-                        schedulePredictions()
-                    } finally {
-                        ic.endBatchEdit()
-                    }
-                    return true
-                }
-                val open = '‘'
+            is AutoPairAction.InsertPair -> {
                 val word = composing
                 if (word.isNotEmpty()) {
                     learn(lastCommittedWord, word)
@@ -1850,7 +1927,7 @@ class ComposeKeyboardService : InputMethodService(),
                 }
                 ic.beginBatchEdit()
                 try {
-                    icCommit(ic, "$word$open$close")
+                    icCommit(ic, "$word${action.open}${action.close}")
                     val pos = expSelStart
                     if (pos > 0) {
                         ic.setSelection(pos - 1, pos - 1)
@@ -1861,59 +1938,14 @@ class ComposeKeyboardService : InputMethodService(),
                     }
                     undo = null
                     autoSpace = false
+                    lastTypedChar = action.open
                     schedulePredictions()
                 } finally {
                     ic.endBatchEdit()
                 }
-                return true
+                true
             }
         }
-
-        val close = PAIRS[ch]
-        if (close != null) {
-            val word = composing
-            if (word.isNotEmpty()) {
-                learn(lastCommittedWord, word)
-                lastCommittedWord = word
-            }
-            ic.beginBatchEdit()
-            try {
-                icCommit(ic, "$word$ch$close")
-                val pos = expSelStart
-                if (pos > 0) {
-                    ic.setSelection(pos - 1, pos - 1)
-                    expect(pos - 1)
-                } else {
-                    sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_LEFT)
-                    expectUnknown()
-                }
-                undo = null
-                autoSpace = false
-                schedulePredictions()
-            } finally {
-                ic.endBatchEdit()
-            }
-            return true
-        }
-        if ((ch in PAIRS.values || ch in setOf('”', '’')) && composing.isEmpty() && ic.getTextAfterCursor(1, 0)?.toString() == ch.toString()) {
-            ic.beginBatchEdit()
-            try {
-                val pos = expSelStart
-                if (pos >= 0) {
-                    ic.setSelection(pos + 1, pos + 1)
-                    expect(pos + 1)
-                } else {
-                    sendDownUpKeyEvents(KeyEvent.KEYCODE_DPAD_RIGHT)
-                    expectUnknown()
-                }
-                lastTypedChar = ch
-                schedulePredictions()
-            } finally {
-                ic.endBatchEdit()
-            }
-            return true
-        }
-        return false
     }
 
     /** The space after a mark is already there: the next space won't double it, "!" and "?" start a sentence. */
@@ -2000,18 +2032,17 @@ class ComposeKeyboardService : InputMethodService(),
     private fun tryExpandShortcut(ic: InputConnection): Boolean {
         val pluginMap = PluginRepository.shortcuts
         val myMap = WordPredictorEngine.myShortcuts
-        val personalMap = WordPredictorEngine.personalShortcuts
-        if ((pluginMap.isEmpty() && myMap.isEmpty() && personalMap.isEmpty()) || flags.isPassword) return false
+        if ((pluginMap.isEmpty() && myMap.isEmpty()) || flags.isPassword) return false
         var token: String? = composing.takeIf {
-            it.isNotEmpty() && (pluginMap.containsKey(it) || myMap.containsKey(it) || personalMap.containsKey(it))
+            it.isNotEmpty() && (pluginMap.containsKey(it) || myMap.containsKey(it))
         }
         if (token == null && PluginRepository.hasSymbolShortcuts && tokenHasSymbol) {
             val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
-            token = Regex("\\S+$").find(before)?.value?.takeIf { pluginMap.containsKey(it) || myMap.containsKey(it) || personalMap.containsKey(it) }
+            token = Regex("\\S+$").find(before)?.value?.takeIf { pluginMap.containsKey(it) || myMap.containsKey(it) }
         }
         val t = token ?: return false
         val text = pluginMap[t]?.let { PluginTemplates.expand(it, clipboard = firstTextClip()) }
-            ?: myMap[t] ?: personalMap[t] ?: return false
+            ?: myMap[t] ?: return false
         ic.beginBatchEdit()
         if (composing.isNotEmpty()) {
             ic.finishComposingText()
@@ -2080,6 +2111,19 @@ class ComposeKeyboardService : InputMethodService(),
         } else if (autoSpace) {
             autoSpace = false // the space after the suggestion is already there
         } else {
+            val wordBefore = ic.getTextBeforeCursor(32, 0)?.toString()?.takeIf { it.isNotEmpty() && !it.endsWith(" ") }?.split(Regex("\\s+"))?.lastOrNull().orEmpty()
+            val contraction = GrammarAndAutocorrectProcessor.checkContractionOnSpace(wordBefore, settings.smartContractionAutocorrect)
+            if (contraction != null && wordBefore.isNotEmpty()) {
+                ic.beginBatchEdit()
+                icDeleteBefore(ic, wordBefore.length)
+                icCommit(ic, "$contraction ")
+                ic.endBatchEdit()
+                undo = null
+                lastActionWasSpace = true
+                lastSpaceTime = now
+                schedulePredictions()
+                return
+            }
             icCommit(ic, " ")
             undo = null
         }
@@ -2089,7 +2133,7 @@ class ComposeKeyboardService : InputMethodService(),
         requestAutoCapNow()
         lastActionWasSpace = true
         lastSpaceTime = now
-        if (kb.symbolsPage != 0 && flags.suggestions) kb.symbolsPage = 0
+        if (kb.symbolsPage != 0 && !settings.keepSymbolPagesOpen && flags.suggestions) kb.symbolsPage = 0
         schedulePredictions()
     }
 
@@ -2101,13 +2145,29 @@ class ComposeKeyboardService : InputMethodService(),
             return
         }
         val inputConn = currentInputConnection
-        if (inputConn != null && settings.autoPair) {
-            val before = inputConn.getTextBeforeCursor(1, 0)?.toString()
-            val after = inputConn.getTextAfterCursor(1, 0)?.toString()
-            if (before != null && after != null && before.firstOrNull() in OPEN_PAIRS.keys && after.firstOrNull() == OPEN_PAIRS[before.firstOrNull()]) {
+        val revert = GrammarAndAutocorrectProcessor.handleBackspaceRevert(settings.backspaceUndoAutocorrect)
+        if (revert != null && inputConn != null) {
+            val textBefore = inputConn.getTextBeforeCursor(revert.fixedWord.length + 1, 0)?.toString().orEmpty()
+            if (textBefore.endsWith(revert.fixedWord + " ") || textBefore.endsWith(revert.fixedWord)) {
                 inputConn.beginBatchEdit()
-                inputConn.deleteSurroundingText(1, 1)
+                inputConn.deleteSurroundingText(textBefore.length, 0)
+                inputConn.commitText(revert.typedWord, 1)
                 inputConn.endBatchEdit()
+                schedulePredictions()
+                return
+            }
+        }
+        if (inputConn != null && settings.autoPair) {
+            val before = inputConn.getTextBeforeCursor(1, 0)?.firstOrNull()
+            val after = inputConn.getTextAfterCursor(1, 0)?.firstOrNull()
+            if (isEmptyAutoPair(before, after)) {
+                inputConn.beginBatchEdit()
+                try {
+                    inputConn.deleteSurroundingText(1, 1)
+                    if (expSelStart > 0) expect(expSelStart - 1) else expectUnknown()
+                } finally {
+                    inputConn.endBatchEdit()
+                }
                 undo = null
                 schedulePredictions()
                 return
@@ -2494,7 +2554,7 @@ class ComposeKeyboardService : InputMethodService(),
         Cjk.prepare(this, lang)
         // the app's spell-check follows the subtype — switch it together with the language
         if (syncSubtype) Subtypes.switchTo(this, lang)
-        dataPrefs().edit().putString("last_language", lang.id).apply()
+        Languages.setActive(this, lang.id)
         schedulePredictions()
         ScriptHost.emit("language", lang.id)
     }
@@ -2582,7 +2642,7 @@ class ComposeKeyboardService : InputMethodService(),
         if (key.type != KeyType.SHIFT) lastShiftTime = 0L
         // any key press changes the text — the word under the cursor and its bounds are no longer valid
         tapWord = null
-        if (toolsAfterPanel && kb.panel == ActivePanel.KEYBOARD &&
+        if ((toolsAfterPanel || kb.toolbarOpen) && kb.panel == ActivePanel.KEYBOARD &&
             (key.type == KeyType.CHARACTER || key.type == KeyType.SPACE)
         ) {
             toolsAfterPanel = false
@@ -2639,7 +2699,7 @@ class ComposeKeyboardService : InputMethodService(),
                     if (typed.isNotEmpty() && (kb.language.id != "my" || !typeMyanmar(typed))) typeCharacter(typed, pendingTouch, typingShift)
                 }
                 pendingTouch = null
-                if (kb.symbolsPage != 0 && (text == "'" || text == "’")) kb.symbolsPage = 0
+                kb.symbolsPage = nextSymbolsPageAfterCommit(kb.symbolsPage, settings.keepSymbolPagesOpen, isNumericInputField())
             }
             KeyType.SHIFT -> toggleShift()
             KeyType.BACKSPACE -> if (text == DELETE_WORD) deleteWord() else deleteBackward()
@@ -2668,6 +2728,12 @@ class ComposeKeyboardService : InputMethodService(),
             }
             KeyType.SPACER -> Unit
         }
+    }
+
+    private fun isNumericInputField(): Boolean {
+        val cls = (currentInputEditorInfo?.inputType ?: 0) and InputType.TYPE_MASK_CLASS
+        return cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE ||
+            cls == InputType.TYPE_CLASS_DATETIME
     }
 
     /** How many ေ and ြ letters are waiting for the next consonant. */
@@ -3105,6 +3171,25 @@ class ComposeKeyboardService : InputMethodService(),
 
     override fun pickSuggestion(chip: SuggestionChipModel) {
         if (chip.isEmpty) return
+        if (chip.isGrammar) {
+            val ic = currentInputConnection ?: return
+            val orig = chip.originalGrammarText
+            val repl = chip.commitWord
+            if (orig.isNotEmpty() && repl.isNotEmpty()) {
+                val before = ic.getTextBeforeCursor(orig.length + 12, 0)?.toString().orEmpty()
+                val idx = before.lastIndexOf(orig)
+                if (idx >= 0) {
+                    val delLen = before.length - idx
+                    ic.beginBatchEdit()
+                    icDeleteBefore(ic, delLen)
+                    icCommit(ic, repl)
+                    ic.endBatchEdit()
+                    HapticsEngine.keyPress(this, inputView, settings, false)
+                    schedulePredictions()
+                    return
+                }
+            }
+        }
         if (chip.isCalculation) {
             val result = editorCalculation()
             if (result == chip.commitWord) {
@@ -3121,6 +3206,7 @@ class ComposeKeyboardService : InputMethodService(),
                 HapticsEngine.keyPress(this, inputView, settings, false)
                 ic.commitText(d, 1)
                 expectUnknown()
+                kb.showActionToast(ActionFeedback.MSG_UNDONE)
             }
             schedulePredictions()
             return
@@ -3181,6 +3267,7 @@ class ComposeKeyboardService : InputMethodService(),
             WordPredictorEngine.rejectCorrection(kb.language, u.originalWord)
             learn("", u.originalWord, WordPredictorEngine.LEARNED_TYPO)
             lastCommittedWord = u.originalWord
+            kb.showActionToast(ActionFeedback.MSG_UNDONE)
         } else {
             var word = chip.commitWord
             // "keep as is" — don't correct this word any more
@@ -3208,6 +3295,12 @@ class ComposeKeyboardService : InputMethodService(),
     private fun commitEditorText(text: String): Boolean {
         deletedText = null
         val ic = currentInputConnection ?: return false
+        val sanitizedText = if (text.codePoints().anyMatch { it in 0x1F3FB..0x1F3FF } &&
+            !EmojiRenderGuard.isSupportedSingleGlyph(text)
+        ) {
+            EmojiRenderGuard.stripSkinTones(text)
+        } else text
+
         // pinyin/romaji composing first turns into characters/kana, not committed as Latin
         if (Cjk.isCjk(kb.language.composer) && composing.isNotEmpty() && rawComposing.isNotEmpty()) commitCjk(ic, 0, all = true)
         val word = composing
@@ -3215,7 +3308,7 @@ class ComposeKeyboardService : InputMethodService(),
             learn(lastCommittedWord, word)
             lastCommittedWord = word
         }
-        val committed = icCommit(ic, word + text)
+        val committed = icCommit(ic, word + sanitizedText)
         tokenHasSymbol = true
         undo = null
         autoSpace = false
@@ -3229,7 +3322,17 @@ class ComposeKeyboardService : InputMethodService(),
         val selectedTone = emoji.codePoints().toArray().any { it in 0x1F3FB..0x1F3FF }
         val item = EmojiCatalog.item(emoji)
         if (selectedTone && item != null) SkinTone.choose(this, emoji)
-        val committedEmoji = if (selectedTone) emoji else SkinTone.apply(item, emoji)
+        val candidate = if (selectedTone) emoji else SkinTone.apply(item, emoji)
+        var committedEmoji = EmojiRenderGuard.resolveForDisplay(
+            this, candidate, settings.emojiStyle, settings.emojiFontVersion
+        ) ?: normalizeEmojiForRendering(candidate)
+
+        if (committedEmoji.codePoints().anyMatch { it in 0x1F3FB..0x1F3FF } &&
+            !EmojiRenderGuard.isSupportedSingleGlyph(committedEmoji)
+        ) {
+            committedEmoji = EmojiRenderGuard.stripSkinTones(committedEmoji)
+        }
+
         deletedText = null
         if (settings.clipboardHideOnType && kb.clipOffer != null) clearClipOffer()
         HapticsEngine.keyPress(this, inputView, settings, false)
@@ -3332,6 +3435,13 @@ class ComposeKeyboardService : InputMethodService(),
 
     override fun requestMicPermission() {
         MicPermissionPrompt.pending = true
+        runCatching {
+            startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+    }
+
+    override fun requestPhotoPermission() {
+        PhotoPermissionPrompt.pending = true
         runCatching {
             startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
@@ -3494,6 +3604,20 @@ class ComposeKeyboardService : InputMethodService(),
         }
     }
 
+    fun showActionToast(message: String, wasCleaned: Boolean = false) {
+        val finalMsg = if (wasCleaned) ActionFeedback.MSG_CLEAN_PASTE else message
+        when (finalMsg) {
+            ActionFeedback.MSG_COPIED -> UsageStatsRepository.record(this, UsageAction.COPY)
+            ActionFeedback.MSG_CUT -> UsageStatsRepository.record(this, UsageAction.CUT)
+            ActionFeedback.MSG_ALL_SELECTED -> UsageStatsRepository.record(this, UsageAction.SELECT_ALL)
+            ActionFeedback.MSG_UNDONE -> UsageStatsRepository.record(this, UsageAction.UNDO)
+            ActionFeedback.MSG_REDONE -> UsageStatsRepository.record(this, UsageAction.REDO)
+            ActionFeedback.MSG_PASTED -> UsageStatsRepository.recordPaste(this, wasCleaned = false)
+            ActionFeedback.MSG_CLEAN_PASTE -> UsageStatsRepository.recordPaste(this, wasCleaned = true)
+        }
+        kb.showActionToast(finalMsg)
+    }
+
     /** A pasted entry moves to the top — the most recently used are always at hand. */
     private fun bumpClip(entry: String) {
         ClipStore.touch(entry)
@@ -3514,7 +3638,11 @@ class ComposeKeyboardService : InputMethodService(),
     override fun commitClip(entry: String) {
         bumpClip(entry)
         if (!ClipImages.isImage(entry)) {
-            if (commitPastedText(entry) && kb.clipOffer == entry) clearClipOffer()
+            val result = if (settings.autoCleanMessyPaste) SmartPasteFormatter.format(entry) else CleanPasteResult(entry, wasCleaned = false)
+            if (commitPastedText(result.text)) {
+                if (kb.clipOffer == entry) clearClipOffer()
+                showActionToast(if (result.wasCleaned) ActionFeedback.MSG_CLEAN_PASTE else ActionFeedback.MSG_PASTED, wasCleaned = result.wasCleaned)
+            }
             return
         }
         HapticsEngine.keyPress(this, inputView, settings, false)
@@ -3533,14 +3661,54 @@ class ComposeKeyboardService : InputMethodService(),
         }.getOrDefault(false)
         if (ok) {
             if (kb.clipOffer == entry) clearClipOffer()
+            showActionToast(ActionFeedback.MSG_PASTED, wasCleaned = false)
         } else Toast.makeText(this, tr("Couldn't paste the image"), Toast.LENGTH_SHORT).show()
+    }
+
+    override fun commitClipRaw(entry: String) {
+        bumpClip(entry)
+        if (!ClipImages.isImage(entry)) {
+            if (commitPastedText(entry)) {
+                if (kb.clipOffer == entry) clearClipOffer()
+                showActionToast(ActionFeedback.MSG_PASTED, wasCleaned = false)
+            }
+        }
+    }
+
+    override fun copyClip(entry: String) {
+        HapticsEngine.tick(this, inputView, settings)
+        val copied = if (ClipImages.isImage(entry)) {
+            runCatching {
+                val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", ClipImages.file(entry))
+                val clipData = android.content.ClipData.newUri(contentResolver, "Image", uri)
+                clipboardManager?.setPrimaryClip(clipData)
+                true
+            }.getOrDefault(false)
+        } else {
+            runCatching {
+                clipboardManager?.setPrimaryClip(android.content.ClipData.newPlainText("text", entry))
+                true
+            }.getOrDefault(false)
+        }
+        if (copied) {
+            // Record the timestamp so syncClipboard does not reorder the grid while the checkmark animates
+            val stamp = if (Build.VERSION.SDK_INT >= 26) clipboardManager?.primaryClip?.description?.timestamp ?: 0L else 0L
+            if (stamp != 0L) {
+                lastClipStamp = stamp
+                dataPrefs().edit().putLong("last_clip_stamp", stamp).apply()
+            }
+            showActionToast(ActionFeedback.MSG_COPIED)
+        }
     }
 
     override fun pasteClipOffer() {
         val entry = kb.clipOffer ?: return
         // a password is pasted as is: into neither the history nor "recents"
         if (kb.clipOfferSecret) {
-            if (commitEditorText(entry)) clearClipOffer()
+            if (commitEditorText(entry)) {
+                clearClipOffer()
+                showActionToast(ActionFeedback.MSG_PASTED)
+            }
         } else if (settings.clipboardHistory && !flags.isPassword && !settings.incognito) commitClip(entry)
     }
 
@@ -3550,31 +3718,46 @@ class ComposeKeyboardService : InputMethodService(),
         return commitEditorText(text + suffix)
     }
 
-    private fun pasteFromEditorToolbar(ic: InputConnection) {
+    private fun pasteFromEditorToolbar(ic: InputConnection): Boolean {
         val text = runCatching {
             val clip = clipboardManager?.primaryClip ?: return@runCatching null
             if (clip.itemCount != 1 || clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) {
                 return@runCatching null
             }
             val item = clip.getItemAt(0)
-            // Spanned and htmlText are taken too: coerceToText gives plain text, while the editor-toolbar paste
-            // in Keep and the like is a silent nothing (returns true, inserting nothing)
             if (item.uri != null && item.text == null || item.intent != null) {
                 return@runCatching null
             }
             item.coerceToText(this)?.toString()?.takeIf { it.isNotEmpty() }
         }.getOrNull()
+
+        var cleaned = false
+        var pasteText = text ?: ""
+        if (text != null && settings.autoCleanMessyPaste) {
+            val res = SmartPasteFormatter.format(text)
+            pasteText = res.text
+            cleaned = res.wasCleaned
+        }
+
         var pasted = if (text == null || !flags.suggestions) {
             android.util.Log.d("SelDebug", "paste ctx text=$text")
             ic.performContextMenuAction(android.R.id.paste)
         } else {
-            commitPastedText(text).also { android.util.Log.d("SelDebug", "paste commit '$text' ok=$it") }
+            commitPastedText(pasteText).also { android.util.Log.d("SelDebug", "paste commit '$pasteText' ok=$it") }
         }
         if (!pasted) {
             val raw = runCatching { clipboardManager?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
-            if (!raw.isNullOrEmpty()) pasted = ic.commitText(raw, 1)
+            if (!raw.isNullOrEmpty()) {
+                val res = if (settings.autoCleanMessyPaste) SmartPasteFormatter.format(raw) else CleanPasteResult(raw, wasCleaned = false)
+                pasted = ic.commitText(res.text, 1)
+                cleaned = res.wasCleaned
+            }
         }
-        if (pasted && text != null && text.trim() == kb.clipOffer) clearClipOffer()
+        if (pasted) {
+            if (text != null && text.trim() == kb.clipOffer) clearClipOffer()
+            showActionToast(if (cleaned) ActionFeedback.MSG_CLEAN_PASTE else ActionFeedback.MSG_PASTED, wasCleaned = cleaned)
+        }
+        return pasted
     }
 
     /** Holding Shift — CAPS LOCK: the same state the double-tap gives. */
@@ -3633,6 +3816,7 @@ class ComposeKeyboardService : InputMethodService(),
                     ic.commitText(original, 1)
                     ic.endBatchEdit()
                     expectUnknown()
+                    kb.showActionToast(ActionFeedback.MSG_UNDONE)
                     schedulePredictions()
                 }
                 aiBackup = null
@@ -3803,25 +3987,57 @@ class ComposeKeyboardService : InputMethodService(),
                 schedulePredictions()
             } else {
                 if (id == "cut" && kb.selectMode) {
-                    // remember the selection before deleting: after Ctrl+X in Keep it can no longer be read,
-                    // and performContextMenuAction(copy/cut) there puts an empty clip on the clipboard
                     val selText = SelectionActions.trackedOrRead(ic, selTracked)
                     android.util.Log.d("SelDebug", "editKey cut selText='$selText'")
                     ic.performContextMenuAction(android.R.id.cut)
                     sendChord(ic, KeyEvent.KEYCODE_X, KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON)
                     if (!selText.isNullOrEmpty()) {
-                        // defer writing the clip: performContextMenuAction(cut) is handled
-                        // by the editor asynchronously and wipes the clip to empty later than ours
                         serviceScope.launch {
                             kotlinx.coroutines.delay(300)
                             writeClip(selText)
                         }
                     }
+                    showActionToast(ActionFeedback.MSG_CUT)
                 } else if (id == "copy") {
                     SelectionActions.copy(ic, selTracked, clipboardManager, this)?.let { android.util.Log.d("SelDebug", "editKey copy text='$it'") }
+                    showActionToast(ActionFeedback.MSG_COPIED)
                 } else if (id == "paste") {
-                    SelectionActions.paste(ic, clipboardManager, this, selTracked) { commitPastedText(it) }
+                    val rawClip = runCatching {
+                        val clip = clipboardManager?.primaryClip ?: return@runCatching null
+                        if (clip.itemCount != 1 || clip.description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true) return@runCatching null
+                        val item = clip.getItemAt(0)
+                        if (item.uri != null && item.text == null || item.intent != null) return@runCatching null
+                        item.coerceToText(this)?.toString()?.takeIf { it.isNotEmpty() }
+                    }.getOrNull()
+
+                    val (pasteText, wasCleaned) = if (rawClip != null && settings.autoCleanMessyPaste) {
+                        val res = SmartPasteFormatter.format(rawClip)
+                        res.text to res.wasCleaned
+                    } else (rawClip ?: "") to false
+
+                    if (SelectionActions.paste(ic, clipboardManager, this, selTracked) { commitPastedText(if (pasteText.isNotEmpty()) pasteText else it) }) {
+                        showActionToast(if (wasCleaned) ActionFeedback.MSG_CLEAN_PASTE else ActionFeedback.MSG_PASTED, wasCleaned = wasCleaned)
+                    }
+                } else if (id == "deselect_all") {
+                    val ext = runCatching { ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0) }.getOrNull()
+                    val endPos = ext?.selectionEnd ?: 0
+                    ic.setSelection(endPos, endPos)
+                    kb.selectMode = false
+                    selTracked = null
+                    showActionToast(ActionFeedback.MSG_DESELECTED)
                 } else pluginKey(ic, id)
+                if (id in setOf("left", "right", "up", "down", "home", "end")) {
+                    val toastMsg = when (id) {
+                        "left" -> ActionFeedback.MSG_CURSOR_LEFT
+                        "right" -> ActionFeedback.MSG_CURSOR_RIGHT
+                        "up" -> ActionFeedback.MSG_CURSOR_UP
+                        "down" -> ActionFeedback.MSG_CURSOR_DOWN
+                        "home" -> ActionFeedback.MSG_HOME
+                        "end" -> ActionFeedback.MSG_END
+                        else -> null
+                    }
+                    if (toastMsg != null) showActionToast(toastMsg)
+                }
                 // copied or pasted — the selection is no longer needed
                 if (id == "copy" || id == "paste" || id == "cut") {
                     kb.selectMode = false
@@ -4024,10 +4240,12 @@ class ComposeKeyboardService : InputMethodService(),
                     translatorReplace(c - old.length, c, new)
                 }
                 if (new.isEmpty()) kb.shift = shiftBeforeKey
+                else kb.symbolsPage = nextSymbolsPageAfterCommit(kb.symbolsPage, settings.keepSymbolPagesOpen, isNumericInputField())
                 return
             }
             if (t.endsWith(old)) panelInput = t.dropLast(old.length) + new
             if (new.isEmpty()) kb.shift = shiftBeforeKey
+            else kb.symbolsPage = nextSymbolsPageAfterCommit(kb.symbolsPage, settings.keepSymbolPagesOpen, isNumericInputField())
             return
         }
         val ic = currentInputConnection ?: return
@@ -4040,7 +4258,10 @@ class ComposeKeyboardService : InputMethodService(),
         } else {
             icDeleteBefore(ic, old.length)
         }
-        if (new.isNotEmpty()) typeCharacter(new)
+        if (new.isNotEmpty()) {
+            typeCharacter(new)
+            kb.symbolsPage = nextSymbolsPageAfterCommit(kb.symbolsPage, settings.keepSymbolPagesOpen, isNumericInputField())
+        }
         ic.endBatchEdit()
         if (new.isEmpty()) {
             kb.shift = shiftBeforeKey
@@ -4239,12 +4460,27 @@ class ComposeKeyboardService : InputMethodService(),
             "home" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_HOME)
             "end" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_MOVE_END)
             "escape" -> sendDownUpKeyEvents(KeyEvent.KEYCODE_ESCAPE)
-            "select_all" -> ic.performContextMenuAction(android.R.id.selectAll)
-            "copy" -> ic.performContextMenuAction(android.R.id.copy)
-            "cut" -> ic.performContextMenuAction(android.R.id.cut)
+            "select_all" -> {
+                ic.performContextMenuAction(android.R.id.selectAll)
+                showActionToast(ActionFeedback.MSG_ALL_SELECTED)
+            }
+            "copy" -> {
+                ic.performContextMenuAction(android.R.id.copy)
+                showActionToast(ActionFeedback.MSG_COPIED)
+            }
+            "cut" -> {
+                ic.performContextMenuAction(android.R.id.cut)
+                showActionToast(ActionFeedback.MSG_CUT)
+            }
             "paste" -> pasteFromEditorToolbar(ic)
-            "undo" -> sendChord(ic, KeyEvent.KEYCODE_Z, ctrl)
-            "redo" -> sendChord(ic, KeyEvent.KEYCODE_Z, ctrl or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON)
+            "undo" -> {
+                sendChord(ic, KeyEvent.KEYCODE_Z, ctrl)
+                showActionToast(ActionFeedback.MSG_UNDONE)
+            }
+            "redo" -> {
+                sendChord(ic, KeyEvent.KEYCODE_Z, ctrl or KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON)
+                showActionToast(ActionFeedback.MSG_REDONE)
+            }
         }
         expectUnknown()
         undo = null
@@ -4418,7 +4654,11 @@ class ComposeKeyboardService : InputMethodService(),
     override fun scriptClipboard(): List<String> = (kb.pinnedClips + kb.clipboard).distinct().filter { !ClipImages.isImage(it) }
 
     override fun scriptCopy(text: String) {
-        runCatching { clipboardManager?.setPrimaryClip(android.content.ClipData.newPlainText("plugin", text)) }
+        val copied = runCatching {
+            clipboardManager?.setPrimaryClip(android.content.ClipData.newPlainText("plugin", text))
+            true
+        }.getOrDefault(false)
+        if (copied) kb.showActionToast(ActionFeedback.MSG_COPIED)
     }
 
     /** Suggestions a mod showed with its own pick handler, and that suggestion row itself. */

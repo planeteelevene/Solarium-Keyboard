@@ -602,6 +602,15 @@ internal fun ThemesPage(settings: KeyboardSettings, onNavigate: (SettingsPage) -
         })
     }
 
+    SettingsSection("Appearance") {
+        ToggleItem(
+            Icons.Rounded.ViewAgenda,
+            "Classic settings layout",
+            "No bottom bar — all sections in a single list",
+            settings.classicSettingsUi
+        ) { KeyboardPrefs.edit(context) { putBoolean("classic_settings_ui", it) } }
+    }
+
     if (Build.VERSION.SDK_INT >= 33) SettingsSection("Liquid glass") {
         ToggleItem(
             Icons.Rounded.BlurOn, "Liquid glass on any theme",

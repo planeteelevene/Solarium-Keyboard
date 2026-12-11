@@ -176,6 +176,35 @@ internal fun popupRow(n: Int, anchorX: Float, layerWidth: Float, density: Float)
     return left to slot
 }
 
+internal data class PopupGrid(
+    val left: Float,
+    val top: Float,
+    val slotW: Float,
+    val slotH: Float,
+    val cols: Int,
+    val rows: Int
+)
+
+/** Multi-row popup grid for large secondary sets (e.g. full currency list or consolidated J symbols). */
+internal fun popupGrid(n: Int, anchorX: Float, anchorTop: Float, layerWidth: Float, density: Float): PopupGrid {
+    val margin = 4f * density
+    if (n <= 8) {
+        val (left, slot) = popupRow(n, anchorX, layerWidth, density)
+        val fit = (slot / (50f * density)).coerceAtMost(1f)
+        val selR = 29f * density * fit
+        val baseCy = max(anchorTop - 4f * density - selR, selR + margin)
+        return PopupGrid(left, baseCy - selR, slot, selR * 2f, max(1, n), 1)
+    }
+    val rows = (n + 7) / 8
+    val cols = (n + rows - 1) / rows
+    val slotW = min(46f * density, (layerWidth - 2f * margin) / cols)
+    val slotH = min(46f * density, slotW * 1.05f)
+    val width = cols * slotW
+    val left = (anchorX - width / 2f).coerceIn(margin, max(margin, layerWidth - width - margin))
+    val top = max(anchorTop - 4f * density - rows * slotH, margin)
+    return PopupGrid(left, top, slotW, slotH, cols, rows)
+}
+
 /** Состояние всплывашки читает ТОЛЬКО слой всплывашки — клавиатура при нажатии не перекомпонуется. */
 @Stable
 class PopupController {
@@ -202,6 +231,18 @@ internal enum class KeyGesture { RELEASED, CANCELED, HOLD, SLIDE, GLIDE, SWIPE_U
 internal fun isIntentionalUpFlick(dx: Float, dy: Float, minDistance: Float, elapsedMs: Long): Boolean =
     elapsedMs >= 65L && dy < -minDistance && kotlin.math.abs(dx) < -dy * 0.7f
 
+/**
+ * Instant finger-down commit is disabled while Shift/Caps is active so press-and-hold on shifted letters
+ * (e.g., uppercase V / B) commits selected secondary symbols/quotes directly without prematurely clearing Shift,
+ * leaving stale characters in the editor, or confusing single-quote auto-pairing.
+ */
+internal fun shouldUseInstantInput(
+    letterKey: Boolean,
+    keyUpper: Boolean,
+    instantSetting: Boolean,
+    out: String
+): Boolean = letterKey && !keyUpper && instantSetting && out.length in 1..2 && out.all { it.isLetterOrDigit() }
+
 internal suspend fun AwaitPointerEventScope.awaitPressEnd(id: PointerId): Boolean {
     while (true) {
         val change = awaitPointerEvent().changes.firstOrNull { it.id == id } ?: return false
@@ -213,8 +254,8 @@ internal val VARIANT_KEY = KeyModel("")
 internal const val DELETE_WORD = "\u0000word"
 
 internal fun hintFor(label: String, variants: List<String>): String? {
-    if (variants.size <= 1) return null
-    return variants.firstOrNull { it.length == 1 && it[0].isDigit() }
+    if (variants.isEmpty()) return null
+    return variants.firstOrNull { it.length == 1 && it[0].isDigit() && !it.equals(label, ignoreCase = true) }
         ?: variants.firstOrNull { !it.equals(label, ignoreCase = true) }
 }
 
@@ -251,6 +292,7 @@ internal fun KeyView(
     capsSelects: Boolean = false,
     editorEnter: Boolean = false,
     interactive: Boolean = true,
+    symbolsSwitchTapCount: Int = 0,
     liveUpper: () -> Boolean = { upper },
     /** Промежутки между клавишами (по горизонтали и между рядами): касание в половине промежутка — тоже эта клавиша. */
     gapX: Dp = 0.dp,
@@ -261,7 +303,7 @@ internal fun KeyView(
     // свои символы при удержании (настройка) важнее и режима «как в Gboard», и правила про цифры
     val userSet = remember(key.label, settings.keyVariants) { UserVariants.has(key.label) }
     val noDigits = !userSet && settings.showNumberRow && !numberRow && key.type == KeyType.CHARACTER && key.label.firstOrNull()?.isLetter() == true
-    val hold = holdSymbol?.takeUnless { userSet || (noDigits && it.length == 1 && it[0].isDigit()) }
+    val hold = holdSymbol?.takeUnless { userSet || it.equals(key.label, ignoreCase = true) || (noDigits && it.length == 1 && it[0].isDigit()) }
     fun variantsFor(keyUpper: Boolean): List<String> =
         if (hold == null) key.variants(keyUpper).let { v -> if (noDigits) v.filterNot { it.length == 1 && it[0].isDigit() } else v }
         else {
@@ -317,8 +359,111 @@ internal fun KeyView(
         DisposableEffect(holder) { onDispose { GlassMerge.remove(holder) } }
     }
     val isChar = key.type == KeyType.CHARACTER
-    val upHint = if (isChar) remember(label, variants, hold, userSet) {
-        hold ?: (if (userSet) UserVariants.primary(key.label) else null) ?: hintFor(label, variants)
+
+    var deleteTapCount by remember(key) { mutableIntStateOf(0) }
+    val deleteRot = remember(key) { Animatable(0f) }
+    val deleteScale = remember(key) { Animatable(1f) }
+
+    LaunchedEffect(deleteTapCount) {
+        if (deleteTapCount == 0) return@LaunchedEffect
+        val r = launch {
+            deleteRot.animateTo(
+                deleteRot.value + 180f,
+                spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow)
+            )
+            deleteRot.snapTo(0f)
+        }
+        val s = launch {
+            deleteScale.animateTo(1.18f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+            deleteScale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+        }
+        r.join(); s.join()
+    }
+
+    val dens = LocalDensity.current.density
+    val shiftY = remember(key) { Animatable(0f) }
+    val shiftScale = remember(key) { Animatable(1f) }
+
+    LaunchedEffect(shift) {
+        when (shift) {
+            ShiftState.SINGLE, ShiftState.CAPS_LOCK -> {
+                val y = launch {
+                    shiftY.animateTo(3f * dens, tween(40))
+                    shiftY.animateTo(-6f * dens, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                    shiftY.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                }
+                val s = launch {
+                    shiftScale.animateTo(1.22f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                    shiftScale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                }
+                y.join(); s.join()
+            }
+            ShiftState.OFF -> {
+                val y = launch {
+                    shiftY.animateTo(5f * dens, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                    shiftY.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                }
+                val s = launch {
+                    shiftScale.animateTo(0.88f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                    shiftScale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+                }
+                y.join(); s.join()
+            }
+        }
+    }
+
+    var enterTapCount by remember(key) { mutableIntStateOf(0) }
+    val enterScale = remember(key) { Animatable(1f) }
+    val enterTx = remember(key) { Animatable(0f) }
+    val enterTy = remember(key) { Animatable(0f) }
+
+    LaunchedEffect(enterTapCount) {
+        if (enterTapCount == 0) return@LaunchedEffect
+        val isSwoopUpRight = enterAction in setOf(
+            EditorInfo.IME_ACTION_SEND,
+            EditorInfo.IME_ACTION_SEARCH,
+            EditorInfo.IME_ACTION_NEXT,
+            EditorInfo.IME_ACTION_GO
+        )
+        val targetX = if (isSwoopUpRight) 5f * dens else -4f * dens
+        val targetY = if (isSwoopUpRight) -4f * dens else 3f * dens
+
+        val s = launch {
+            enterScale.animateTo(0.86f, tween(40))
+            enterScale.animateTo(1.15f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+            enterScale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+        }
+        val x = launch {
+            enterTx.animateTo(targetX, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+            enterTx.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+        }
+        val y = launch {
+            enterTy.animateTo(targetY, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+            enterTy.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
+        }
+        s.join(); x.join(); y.join()
+    }
+
+    val symScaleX = remember { Animatable(1f) }
+    val symScaleY = remember { Animatable(1f) }
+
+    LaunchedEffect(symbolsSwitchTapCount) {
+        if (symbolsSwitchTapCount == 0) return@LaunchedEffect
+        val x = launch {
+            symScaleX.animateTo(0.05f, tween(110, easing = FastOutLinearInEasing))
+            symScaleX.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
+        }
+        val y = launch {
+            symScaleY.animateTo(1.15f, tween(110, easing = FastOutSlowInEasing))
+            symScaleY.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
+        }
+        x.join(); y.join()
+    }
+    val upHint = if (isChar) remember(label, variants, hold, userSet, upper) {
+        val userPrimary = if (userSet) {
+            UserVariants.primary(key.label)?.let { if (upper) uppercaseVariantPreservingSymbols(it) else it }
+        } else null
+        hold ?: userPrimary ?: hintFor(label, variants)
     } else null
     val cKey by rememberUpdatedState(key)
     val cLabel by rememberUpdatedState(label)
@@ -438,6 +583,7 @@ internal fun KeyView(
                     try {
                         when (k.type) {
                             KeyType.ENTER -> {
+                                enterTapCount++
                                 if (cEditorEnter && cSettings.enterHoldSend) {
                                     val released = withTimeoutOrNull(cSettings.enterHoldMs.toLong()) { awaitPressEnd(id) }
                                     if (released == true) act.commitKey(k, cOutput)
@@ -452,7 +598,10 @@ internal fun KeyView(
                                 // переходит в автоповтор): иначе свайп сначала откусывал последнюю букву слова
                                 val deferFirst = cSettings.backspaceSwipe
                                 var deleted = !deferFirst
-                                if (!deferFirst) act.commitKey(k, "")
+                                if (!deferFirst) {
+                                    deleteTapCount++
+                                    act.commitKey(k, "")
+                                }
                                 var deadline = SystemClock.uptimeMillis() + 420L
                                 var charMode = false
                                 var rolled = false
@@ -463,7 +612,10 @@ internal fun KeyView(
                                 var repeatCount = 0
                                 var released = false
                                 if (deferFirst) Rollover.press(holder) {
-                                    if (!deleted) act.commitKey(k, "")
+                                    if (!deleted) {
+                                        deleteTapCount++
+                                        act.commitKey(k, "")
+                                    }
                                     deleted = true
                                     rolled = true
                                     releaseEarly()
@@ -479,6 +631,7 @@ internal fun KeyView(
                                         if (ev == null) {
                                             if (rolled) continue
                                             if (!charMode) {
+                                                deleteTapCount++
                                                 if (deleted) act.keyTick()
                                                 repeatCount++
                                                 if (cSettings.fastBackspaceRepeat && repeatCount >= 22) {
@@ -523,7 +676,10 @@ internal fun KeyView(
                                     }
                                 } finally {
                                     if (charMode) act.backspaceSelectDone(released && chars > 0)
-                                    else if (released && !deleted) act.commitKey(k, "")
+                                    else if (released && !deleted) {
+                                        deleteTapCount++
+                                        act.commitKey(k, "")
+                                    }
                                 }
                             }
                             KeyType.SHIFT -> {
@@ -707,10 +863,15 @@ internal fun KeyView(
                                 val lbl = if (caseChanged) k.shownLabel(keyUpper) else cLabel
                                 val out = if (caseChanged) k.text(keyUpper) else cOutput
                                 val glideOn = letterKey && cGlide && lbl.length == 1 && lbl[0].isLetter()
-                                // мгновенный ввод: буква/цифра уходит в поле в момент касания
-                                val instant = letterKey && cSettings.instantInput && out.length in 1..2 && out.all { it.isLetterOrDigit() }
+                                // мгновенный ввод: буква/цифра уходит в поле в момент касания (для заглавных отложено, чтобы удержание всегда срабатывало чисто)
+                                val instant = shouldUseInstantInput(letterKey, keyUpper, cSettings.instantInput, out)
                                 val upSymbol = if (letterKey && cSettings.swipeUpHint) {
-                                    if (caseChanged) hintFor(lbl, vars) else cUpHint
+                                    if (caseChanged) {
+                                        val userPrimary = if (UserVariants.has(k.label)) {
+                                            UserVariants.primary(k.label)?.let { if (keyUpper) uppercaseVariantPreservingSymbols(it) else it }
+                                        } else null
+                                        userPrimary ?: hintFor(lbl, vars)
+                                    } else cUpHint
                                 } else null
                                 val a0 = anchor()
                                 // точка касания внутри клавиши (-0.5…0.5) — автоисправление учитывает, куда попал палец
@@ -756,7 +917,8 @@ internal fun KeyView(
                                 val slideDist = max((28f - 12f * sensitivity).dp.toPx(), iw * 0.5f)
                                 // удержание кнопки языка может делать своё действие (настройка), а не открывать список языков
                                 val globeAction = k.type == KeyType.GLOBE && cSettings.globeLongPress != "LANGUAGES"
-                                val holdable = vars.size > 1 || (vars.size == 1 && vars[0] != out)
+                                val isSwitcher = k.type == KeyType.MODE_SYMBOLS || k.type == KeyType.SYMBOLS_PAGE
+                                val holdable = !isSwitcher && (vars.size > 1 || (vars.size == 1 && vars[0] != out))
                                 var holdAt = if ((holdable && !globeAction) || (globeAction && cSettings.globeLongPress != "OFF")) {
                                     down.uptimeMillis + cSettings.longPressMs.toLong()
                                 } else Long.MAX_VALUE
@@ -870,14 +1032,14 @@ internal fun KeyView(
                                             if (!ch.pressed) break
                                         }
                                     } else {
-                                        val def = vars.size / 2
-                                        var sel = def
                                         val a = anchor() ?: a0
+                                        val grid = a?.let { an -> layer.coords?.let { popupGrid(vars.size, an.x, an.y, it.size.width.toFloat(), density) } }
+                                        val def = if (grid == null || grid.rows == 1) vars.size / 2 else 0
+                                        var sel = def
                                         if (a != null) popup.show(PopupState(holder, a.x, a.y, lbl, vars, sel, true))
                                         act.keyTick()
                                         // выбор — по ячейке под пальцем: так достаются все варианты, даже когда ряд
                                         // упёрся в край экрана и стоит не над клавишей
-                                        val row = a?.let { an -> layer.coords?.let { popupRow(vars.size, an.x, it.size.width.toFloat(), density) } }
                                         var moved = false
                                         while (true) {
                                             val ch = awaitPointerEvent().changes.firstOrNull { it.id == id } ?: break
@@ -890,17 +1052,28 @@ internal fun KeyView(
                                                 }
                                                 break
                                             }
-                                            if (!moved && abs(ch.position.x - down.position.x) > slop / 2f) moved = true
+                                            if (!moved && (abs(ch.position.x - down.position.x) > slop / 2f ||
+                                                (grid != null && grid.rows > 1 && abs(ch.position.y - down.position.y) > slop / 2f))
+                                            ) moved = true
                                             val o = origin()
-                                            val idx = if (row != null && o != null) {
+                                            val idx = if (grid != null && o != null) {
                                                 val x = o.x + ch.position.x
+                                                val y = o.y + ch.position.y
                                                 val w = layer.coords?.size?.width?.toFloat() ?: Float.MAX_VALUE
-                                                // у самого края экрана палец не дотягивается до крайней ячейки
-                                                // (рамка экрана, жесты навигации): край — значит крайний вариант
                                                 if (!moved) sel
-                                                else if (x >= w - row.second * 0.6f) vars.lastIndex
-                                                else if (x <= row.second * 0.6f) 0
-                                                else ((x - row.first) / row.second).toInt().coerceIn(0, vars.lastIndex)
+                                                else if (grid.rows > 1) {
+                                                    val col = if (x >= w - grid.slotW * 0.6f) grid.cols - 1
+                                                    else if (x <= grid.slotW * 0.6f) 0
+                                                    else ((x - grid.left) / grid.slotW).toInt().coerceIn(0, grid.cols - 1)
+                                                    val rIdx = ((y - grid.top) / grid.slotH).toInt().coerceIn(0, grid.rows - 1)
+                                                    (rIdx * grid.cols + col).coerceIn(0, vars.lastIndex)
+                                                } else {
+                                                    // у самого края экрана палец не дотягивается до крайней ячейки
+                                                    // (рамка экрана, жесты навигации): край — значит крайний вариант
+                                                    if (x >= w - grid.slotW * 0.6f) vars.lastIndex
+                                                    else if (x <= grid.slotW * 0.6f) 0
+                                                    else ((x - grid.left) / grid.slotW).toInt().coerceIn(0, vars.lastIndex)
+                                                }
                                             } else (def + ((ch.position.x - down.position.x) / step).roundToInt()).coerceIn(0, vars.lastIndex)
                                             if (idx != sel) {
                                                 sel = idx
@@ -1028,18 +1201,45 @@ internal fun KeyView(
                 custom, color = fg, fontFamily = font, fontWeight = w, fontSize = (16f * scale).sp, maxLines = 1,
                 softWrap = false, style = textStyle, modifier = labelFx
             )
-            key.type == KeyType.SHIFT -> if (shift == ShiftState.CAPS_LOCK) {
-                SlotIcon("caps", fg, (22f * scale).dp) { GlyphIcon(Glyph.CAPS, fg, (22f * scale).dp) }
-            } else SlotIcon("shift", fg, (22f * scale).dp) { GlyphIcon(Glyph.SHIFT, fg, (22f * scale).dp) }
-            key.type == KeyType.BACKSPACE -> SlotIcon("backspace", fg, (22f * scale).dp) { GlyphIcon(Glyph.BACKSPACE, fg, (22f * scale).dp) }
+            key.type == KeyType.SHIFT -> {
+                val shiftFx = Modifier.graphicsLayer {
+                    translationY = shiftY.value
+                    scaleX = shiftScale.value
+                    scaleY = shiftScale.value
+                }
+                if (shift == ShiftState.CAPS_LOCK) {
+                    SlotIcon("caps", fg, (22f * scale).dp) { GlyphIcon(Glyph.CAPS, fg, (22f * scale).dp, modifier = shiftFx) }
+                } else SlotIcon("shift", fg, (22f * scale).dp) { GlyphIcon(Glyph.SHIFT, fg, (22f * scale).dp, modifier = shiftFx) }
+            }
+            key.type == KeyType.BACKSPACE -> {
+                val backspaceFx = Modifier.graphicsLayer {
+                    transformOrigin = TransformOrigin.Center
+                    rotationZ = deleteRot.value
+                    scaleX = deleteScale.value
+                    scaleY = deleteScale.value
+                }
+                SlotIcon("backspace", fg, (22f * scale).dp) {
+                    Box(Modifier.size((22f * scale).dp), contentAlignment = Alignment.Center) {
+                        GlyphIcon(Glyph.BACKSPACE, fg, (22f * scale).dp, modifier = backspaceFx)
+                    }
+                }
+            }
             key.type == KeyType.GLOBE -> SlotIcon("globe", fg, (24f * scale).dp) { GlyphIcon(Glyph.GLOBE, fg, (24f * scale).dp) }
             key.type == KeyType.STICKERS -> SlotIcon("emoji_key", fg, (26f * scale).dp) { GlyphIcon(Glyph.EMOJI, fg, (26f * scale).dp) }
-            key.type == KeyType.ENTER -> when (enterAction) {
-                EditorInfo.IME_ACTION_SEARCH -> SlotIcon("search", fg, (26f * scale).dp) { Icon(Icons.Rounded.Search, null, tint = fg, modifier = Modifier.size((26f * scale).dp)) }
-                EditorInfo.IME_ACTION_SEND -> SlotIcon("send", fg, (24f * scale).dp) { Icon(Icons.AutoMirrored.Rounded.Send, null, tint = fg, modifier = Modifier.size((24f * scale).dp)) }
-                EditorInfo.IME_ACTION_DONE -> SlotIcon("done", fg, (28f * scale).dp) { Icon(Icons.Rounded.Check, null, tint = fg, modifier = Modifier.size((28f * scale).dp)) }
-                ENTER_NEWLINE -> SlotIcon("enter", fg, (24f * scale).dp) { GlyphIcon(Glyph.RETURN, fg, (24f * scale).dp) }
-                else -> SlotIcon("go", fg, (24f * scale).dp) { GlyphIcon(Glyph.ARROW, fg, (24f * scale).dp) }
+            key.type == KeyType.ENTER -> {
+                val enterFx = Modifier.graphicsLayer {
+                    scaleX = enterScale.value
+                    scaleY = enterScale.value
+                    translationX = enterTx.value
+                    translationY = enterTy.value
+                }
+                when (enterAction) {
+                    EditorInfo.IME_ACTION_SEARCH -> SlotIcon("search", fg, (26f * scale).dp) { Icon(Icons.Rounded.Search, null, tint = fg, modifier = Modifier.size((26f * scale).dp).then(enterFx)) }
+                    EditorInfo.IME_ACTION_SEND -> SlotIcon("send", fg, (24f * scale).dp) { Icon(Icons.AutoMirrored.Rounded.Send, null, tint = fg, modifier = Modifier.size((24f * scale).dp).then(enterFx)) }
+                    EditorInfo.IME_ACTION_DONE -> SlotIcon("done", fg, (28f * scale).dp) { Icon(Icons.Rounded.Check, null, tint = fg, modifier = Modifier.size((28f * scale).dp).then(enterFx)) }
+                    ENTER_NEWLINE -> SlotIcon("enter", fg, (24f * scale).dp) { GlyphIcon(Glyph.RETURN, fg, (24f * scale).dp, modifier = enterFx) }
+                    else -> SlotIcon("go", fg, (24f * scale).dp) { GlyphIcon(Glyph.ARROW, fg, (24f * scale).dp, modifier = enterFx) }
+                }
             }
             key.label == Languages.PERSIAN_HALF_SPACE_LABEL && key.output == Languages.ZERO_WIDTH_NON_JOINER.toString() -> Text(
                 "نیم\nفاصله", color = fg, fontSize = (12f * scale).sp, lineHeight = (13f * scale).sp,
@@ -1053,23 +1253,31 @@ internal fun KeyView(
                 fontFamily = font, maxLines = 1, style = textStyle, modifier = labelFx
             )
             key.type == KeyType.SPACER -> Unit
-            else -> Text(
-                text = if (custom != null && !upper) custom else if (custom != null) custom.uppercase() else label,
-                color = fg,
-                fontFamily = font,
-                fontWeight = w,
-                fontSize = when {
-                    key.type == KeyType.MODE_SYMBOLS || key.type == KeyType.SYMBOLS_PAGE -> (15f * scale).sp
-                    // цифры верхнего ряда — того же размера, что буквы: раньше были заметно мельче,
-                    // а «Размер букв» масштабировал их от другого основания
-                    else -> ((settings.keyHeightDp * 0.4f).coerceIn(14f, 25f) * settings.keyLabelScale * scale).sp
-                },
-                maxLines = 1,
-                softWrap = false,
-                textAlign = TextAlign.Center,
-                style = textStyle,
-                modifier = labelFx
-            )
+            else -> {
+                val isSymKey = key.type == KeyType.MODE_SYMBOLS || key.type == KeyType.SYMBOLS_PAGE
+                val symFx = if (isSymKey) {
+                    Modifier.graphicsLayer {
+                        scaleX = symScaleX.value
+                        scaleY = symScaleY.value
+                        transformOrigin = TransformOrigin.Center
+                    }
+                } else Modifier
+                Text(
+                    text = if (custom != null && !upper) custom else if (custom != null) custom.uppercase() else label,
+                    color = fg,
+                    fontFamily = font,
+                    fontWeight = w,
+                    fontSize = when {
+                        key.type == KeyType.MODE_SYMBOLS || key.type == KeyType.SYMBOLS_PAGE -> (15f * scale).sp
+                        else -> ((settings.keyHeightDp * 0.4f).coerceIn(14f, 25f) * settings.keyLabelScale * scale).sp
+                    },
+                    maxLines = 1,
+                    softWrap = false,
+                    textAlign = TextAlign.Center,
+                    style = textStyle,
+                    modifier = labelFx.then(symFx)
+                )
+            }
         }
         if (hint != null) {
             // у скруглённой клавиши угол «съедает» подсказку: отступ растёт вместе со скруглением,
@@ -1147,7 +1355,6 @@ internal fun BoxScope.PopupBubbles(
     val shapeSpec = if (popupStyle == "CIRCLE") WavySpec.Circle else spec
     // одна панель со всеми символами (как в Gboard) вместо отдельной фигуры на каждый
     val panel = popupStyle == "PANEL" && skinPopup?.radius == null
-    val popupBorder = skinPopup?.border?.primary
     val style = remember(font) { TextStyle(fontFamily = font, fontWeight = FontWeight.ExtraBold, fontSize = 24.sp) }
     val items = if (s.expanded) s.variants else listOf(s.primary)
     val layouts = remember(items, style) { items.map { measurer.measure(AnnotatedString(it), style = style) } }
@@ -1180,12 +1387,51 @@ internal fun BoxScope.PopupBubbles(
         }
     }) {
         val n = layouts.size
+        if (s.expanded && n > 8) {
+            val grid = popupGrid(n, s.anchorX, s.anchorTop, size.width, density)
+            val width = grid.cols * grid.slotW
+            val height = grid.rows * grid.slotH
+            val rr = 16.dp.toPx()
+            path.reset()
+            path.addRoundRect(RoundRect(Rect(grid.left, grid.top, grid.left + width, grid.top + height), CornerRadius(rr, rr)))
+            drawPath(path, baseFill)
+            if (glass) drawPath(path, Color.White.copy(alpha = 0.55f), style = Stroke(1.2.dp.toPx()))
+            val selIdx = s.selected.coerceIn(0, n - 1)
+            val selRow = selIdx / grid.cols
+            val selCol = selIdx % grid.cols
+            val inset = 3.dp.toPx()
+            val sx = grid.left + selCol * grid.slotW
+            val sy = grid.top + selRow * grid.slotH
+            path.reset()
+            path.addRoundRect(
+                RoundRect(
+                    Rect(sx + inset, sy + inset, sx + grid.slotW - inset, sy + grid.slotH - inset),
+                    CornerRadius((rr - inset).coerceAtLeast(6f), (rr - inset).coerceAtLeast(6f))
+                )
+            )
+            drawPath(path, selFill)
+            val textScale = (min(grid.slotW, grid.slotH) / 48.dp.toPx()).coerceIn(0.65f, 0.92f)
+            for (i in 0 until n) {
+                val r = i / grid.cols
+                val c = i % grid.cols
+                val cx = grid.left + grid.slotW * (c + 0.5f)
+                val cy = grid.top + grid.slotH * (r + 0.5f)
+                val lay = layouts[i]
+                scale(scale = textScale, pivot = Offset(cx, cy)) {
+                    drawText(
+                        lay,
+                        color = if (i == selIdx) selText else baseText,
+                        topLeft = Offset(cx - lay.size.width / 2f, cy - lay.size.height / 2f)
+                    )
+                }
+            }
+            return@Canvas
+        }
         val (rowLeft, slot) = popupRow(n, s.anchorX, size.width, density)
         // много вариантов — ячейки уже, и кружки уменьшаются вместе с ними
         val fit = (slot / 50.dp.toPx()).coerceAtMost(1f)
         val baseR = 22.dp.toPx() * fit
         val selR = 29.dp.toPx() * fit
-        val ring = 2.5.dp.toPx()
         val margin = 4.dp.toPx()
         val width = if (n == 1) selR * 2f else n * slot
         val left = if (n == 1) (s.anchorX - width / 2f).coerceIn(margin, max(margin, size.width - width - margin)) else rowLeft
@@ -1221,12 +1467,7 @@ internal fun BoxScope.PopupBubbles(
             val rr = 16.dp.toPx()
             path.reset()
             path.addRoundRect(RoundRect(Rect(left, top, left + width, top + h), CornerRadius(rr, rr)))
-            if (!glass) {
-                drawPath(path, palette.background, style = Stroke(ring * 2f))
-                translate(top = 1.5.dp.toPx()) { drawPath(path, Color.Black.copy(alpha = 0.18f)) }
-            }
             drawPath(path, baseFill)
-            if (popupBorder != null) drawPath(path, popupBorder, style = Stroke(1.2.dp.toPx()))
             // выбранная ячейка — плашка, плавно переезжающая за пальцем
             val inset = 3.dp.toPx()
             val sx = left + slot * selPos
@@ -1254,14 +1495,8 @@ internal fun BoxScope.PopupBubbles(
                 val rr = min(boxRadius.dp.toPx(), hw)
                 path.addRoundRect(RoundRect(Rect(cx - hw, cy - r, cx + hw, cy + r), CornerRadius(rr, rr)))
             } else buildWavyPath(shapeSpec, cx, cy, r, path)
-            if (!glass) drawPath(path, palette.background, style = Stroke(ring * 2f))
-            if (boxRadius != null && !glass) {
-                // мягкая тень под прямоугольной подсказкой
-                translate(top = 1.5.dp.toPx()) { drawPath(path, Color.Black.copy(alpha = 0.18f)) }
-            }
             drawPath(path, lerp(baseFill, selFill, e))
             if (glass) drawPath(path, Color.White.copy(alpha = 0.55f), style = Stroke(1.2.dp.toPx()))
-            else if (popupBorder != null) drawPath(path, popupBorder, style = Stroke(1.2.dp.toPx()))
             val lay = layouts[i]
             scale(scale = r / selR, pivot = Offset(cx, cy)) {
                 drawText(

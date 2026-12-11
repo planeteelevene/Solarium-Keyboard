@@ -142,6 +142,10 @@ enum class KeyType { CHARACTER, SHIFT, BACKSPACE, MODE_SYMBOLS, SYMBOLS_PAGE, GL
 
 enum class ShiftState { OFF, SINGLE, CAPS_LOCK }
 
+/** Uppercases single alphabetic letters (excluding 'ß' which expands to "SS"), preserving punctuation, quotes, symbols, and multi-character shortcodes verbatim. */
+internal fun uppercaseVariantPreservingSymbols(variant: String): String =
+    if (variant.length == 1 && variant[0].isLetter() && variant[0] != 'ß') variant.uppercase() else variant
+
 /** EMOJI_SEARCH / GIF_SEARCH — search: the keyboard types into the search field. */
 /** AI_WRITE — the "AI" panel above the keyboard; AI_PROMPT — the keyboard types its own instruction for the AI. */
 /** SCRIPT_INPUT — the keyboard types into a mod's input field (kb.prompt and the input element on a mod's panel). */
@@ -169,14 +173,23 @@ data class KeyModel(
     fun variants(upper: Boolean): List<String> {
         // the user's own symbols come first (the "Long-press symbols" setting)
         if (type == KeyType.CHARACTER || customVariants != null) UserVariants.variants(label, upper)?.let { return it }
-        if (customVariants != null) return if (upper) customVariants.map { upperOf(it) } else customVariants
+        if (customVariants != null) {
+            val filtered = if (type == KeyType.CHARACTER) customVariants.filterNot { it.equals(label, ignoreCase = true) } else customVariants
+            return if (upper) filtered.map { upperOf(it) } else filtered
+        }
         if (type != KeyType.CHARACTER) return extraVariants
-        PluginRepository.variants[label.lowercase()]?.let { v -> return if (upper) v.map { upperOf(it) } else v }
-        langVariants?.let { v -> return if (upper) v.map { upperOf(it) } else v }
+        PluginRepository.variants[label.lowercase()]?.let { v ->
+            val filtered = v.filterNot { it.equals(label, ignoreCase = true) }
+            return if (upper) filtered.map { upperOf(it) } else filtered
+        }
+        langVariants?.let { v ->
+            val filtered = v.filterNot { it.equals(label, ignoreCase = true) }
+            return if (upper) filtered.map { upperOf(it) } else filtered
+        }
         return KeyVariantsCatalog.getVariantsFor(label, upper)
     }
 
-    private fun upperOf(s: String): String = if (s == label && upperLabel != null) upperLabel else s.uppercase()
+    private fun upperOf(s: String): String = if (s == label && upperLabel != null) upperLabel else uppercaseVariantPreservingSymbols(s)
 
     fun shownLabel(upper: Boolean): String = if (upper && type == KeyType.CHARACTER) upperLabel ?: label.uppercase() else label
 
@@ -193,68 +206,80 @@ data class KeyRow(val keys: List<KeyModel>, val heightWeight: Float = 1f)
 object KeyVariantsCatalog {
     private val variantsMap: Map<String, List<String>> = mapOf(
         "и" to listOf("ї", "й", "і"), "е" to listOf("5", "є", "ё", "э"), "ь" to listOf("ы", "ъ", "ѣ"),
-        "ш" to listOf("щ", "8", "ш"), "щ" to listOf("ш", "9", "щ"), "й" to listOf("ї", "1", "і"),
-        "ц" to listOf("@", "2", "ц"), "у" to listOf("ў", "3", "у"), "к" to listOf("$", "4", "к"),
-        "н" to listOf("%", "6", "н"), "г" to listOf("ґ", "7", "г"), "з" to listOf("№", "0", "з"),
-        "х" to listOf("[", "ъ", "]"), "ф" to listOf("~", "ф", "|"), "ы" to listOf("і", "ы", "ї"),
-        "в" to listOf("#", "в", "№"), "а" to listOf("@", "а", "&"), "п" to listOf("§", "п", "¶"),
-        "р" to listOf("₽", "р", "®"), "о" to listOf("°", "о", "º"), "л" to listOf("/", "л", "\\"),
-        "д" to listOf(":", "д", ";"), "ж" to listOf("\"", "ж", "'"), "э" to listOf("є", "э", "ё"),
-        "я" to listOf("«", "я", "»"), "ч" to listOf("<", "ч", ">"), "с" to listOf("©", "с", "$"),
-        "м" to listOf("µ", "м", "№"), "т" to listOf("™", "т", "+"), "б" to listOf("„", "б", "“"),
-        "ю" to listOf("…", "ю", "•"),
+        "ш" to listOf("щ", "8"), "щ" to listOf("ш", "9"), "й" to listOf("ї", "1", "і"),
+        "ц" to listOf("@", "2"), "у" to listOf("ў", "3"), "к" to listOf("$", "4"),
+        "н" to listOf("%", "6"), "г" to listOf("ґ", "7"), "з" to listOf("№", "0"),
+        "х" to listOf("[", "ъ", "]"), "ф" to listOf("~", "|"), "ы" to listOf("і", "ї"),
+        "в" to listOf("#", "№"), "а" to listOf("@", "&"), "п" to listOf("§", "¶"),
+        "р" to listOf("₽", "®"), "о" to listOf("°", "º"), "л" to listOf("/", "\\"),
+        "д" to listOf(":", ";"), "ж" to listOf("\"", "'"), "э" to listOf("є", "ё"),
+        "я" to listOf("«", "»"), "ч" to listOf("<", ">"), "с" to listOf("©", "$"),
+        "м" to listOf("µ", "№"), "т" to listOf("™", "+"), "б" to listOf("„", "“"),
+        "ю" to listOf("…", "•"),
         // in the top row the digit sits exactly in the middle (size / 2) — it is picked by long-press without shift, like q/w/r/t/p
         "a" to listOf("à", "á", "â", "ä", "æ", "ã"), "e" to listOf("è", "é", "ê", "3", "ë", "ē"),
         "i" to listOf("ì", "í", "î", "8", "ï", "ī"), "o" to listOf("ò", "ó", "ô", "9", "ö", "õ", "ø"),
         "u" to listOf("ù", "ú", "û", "7", "ü", "ū"), "c" to listOf("ç", "ć", "č"), "n" to listOf("ñ", "ń", "ň"),
         "s" to listOf("ß", "ś", "š"), "y" to listOf("ÿ", "ý", "6", "¥"), "z" to listOf("ž", "ź", "ż"),
-        "q" to listOf("!", "1", "@"), "w" to listOf("@", "2", "#"), "r" to listOf("$", "4", "®"),
-        "t" to listOf("%", "5", "™"), "p" to listOf("[", "0", "]"), "d" to listOf("ď", "đ", "$"),
-        "f" to listOf("%", "f", "&"), "g" to listOf("ğ", "g", "*"), "h" to listOf("(", "h", ")"),
-        "j" to listOf("-", "j", "+"), "k" to listOf(":", "k", ";"), "l" to listOf("ł", "l", "/"),
-        "x" to listOf("×", "x", "÷"), "v" to listOf("!", "v", "?"), "b" to listOf("\"", "b", "'"),
-        "m" to listOf("µ", "m", "№"),
+        "q" to listOf("!", "1", "@"), "w" to listOf("@", "2", "#"), "r" to listOf("4", "®"),
+        "t" to listOf("%", "5", "™"), "p" to listOf("[", "0", "]"), "d" to listOf("ď", "đ"),
+        "f" to listOf("%", "&"), "g" to listOf("ğ", "*"), "h" to listOf("(", ")"),
+        "j" to listOf("-", "+"), "k" to listOf(":", ";"), "l" to listOf("ł", "/"),
+        "x" to listOf("×", "÷"), "v" to listOf("!", "?"), "b" to listOf("\"", "'"),
+        "m" to listOf("µ", "№"),
         "1" to listOf("¹", "½", "⅓", "¼"), "2" to listOf("²", "⅔", "№"), "3" to listOf("³", "¾", "⅜"),
-        "4" to listOf("⁴", "₽", "$", "€"), "5" to listOf("⁵", "‰", "⅝"), "6" to listOf("⁶", "^", "↑"),
+        "4" to listOf("⁴", "₽", "$", "€"), "5" to listOf("⁵", "‰", "⅝"), "6" to listOf("⁶", "^"),
         "7" to listOf("⁷", "&", "⅞"), "8" to listOf("⁸", "∞", "×"), "9" to listOf("⁹", "(", "«"),
         "0" to listOf("°", "∅", "⁰"), "." to listOf("…", "!", "?", ",", ":"),
         "," to listOf(";", "!", "?", "—", "…"),
         "-" to listOf("–", "—", "•", "±"), "+" to listOf("±", "×", "÷", "="),
-        // the mark itself sits in the middle — it is the default variant (the exact middle is picked by long-press and shift);
-        // it used to be missing from the list, and a slight finger slip onto «"» typed «„» or ««»
-        "\"" to listOf("«", "»", "\"", "„", "“"), "'" to listOf("‘", "’", "'", "`"),
-        "?" to listOf("¿", "?", "‽"), "!" to listOf("¡", "!", "‼")
+        "\"" to listOf("«", "»", "„", "“", "”"), "'" to listOf("‘", "’", "`"),
+        "?" to listOf("¿", "‽"), "!" to listOf("¡", "‼")
     )
 
-    /** Currencies: long-press any of them for the others; the key's own symbol sits in the middle. */
-    private val CURRENCIES = listOf("$", "€", "£", "¥", "₽", "₴", "₸", "₹", "₺", "₩", "₿", "¢")
+    /** Master currency set prominently including Nigerian Naira (₦); every currency key offers all others. */
+    internal val MASTER_CURRENCIES = listOf(
+        "₦", "$", "€", "£", "¥", "₹", "¢", "₩", "₱", "₺", "₽", "₿",
+        "₵", "₫", "₴", "₸", "₼", "₾", "₭", "₪", "฿", "₡", "₲", "₳", "¤"
+    )
+    private val EXTRA_CURRENCIES = listOf("֏", "₮", "৳", "ج.م")
     private val currencyVariants: Map<String, List<String>> = buildMap {
-        val more = listOf("₪", "₼", "₾", "֏", "฿", "₫", "₱", "₮", "৳")
-        for (c in CURRENCIES + more) {
-            val others = (CURRENCIES - c).take(6).toMutableList()
-            others.add(others.size / 2, c)
-            put(c, others)
+        for (c in MASTER_CURRENCIES + EXTRA_CURRENCIES) {
+            put(c, MASTER_CURRENCIES.filterNot { it == c })
         }
     }
 
     private val extraVariants = mapOf(
-        "a" to listOf("➔", "➤", "➜", "←", "‘"),
-        "r" to listOf("➔", "₹", "®", "↩", "√"),
-        "b" to listOf("₿", "•"), "c" to listOf("€", "¢", "©", "✓", "✔", "♣"),
-        "d" to listOf("→", "÷", "✦"), "e" to listOf("£", "€", "↔", "≈", "≠"),
-        "g" to listOf("≥"), "h" to listOf("–", "♥", "♦", "♠"), "i" to listOf("↑", "∞"),
-        "j" to listOf("←"), "k" to listOf("→", "⌘"), "l" to listOf("≤", "⚡"),
-        "m" to listOf("·", "↓"), "n" to listOf("₦", "№", "↓"), "o" to listOf("°", "‰", "⌥"),
-        "p" to listOf("…", "§", "¶", "±"), "q" to listOf("«", "“"), "s" to listOf("$", "’", "★"),
-        "t" to listOf("™", "↪"), "u" to listOf("↑"), "v" to listOf("√"), "w" to listOf("»", "”"),
-        "x" to listOf("×", "✕", "✖"), "y" to listOf("¥"), "z" to listOf("⚡")
+        "a" to listOf("‘"),
+        "b" to listOf("₿", "•"),
+        "c" to listOf("¢", "₵", "©", "♣"),
+        "d" to listOf("₫", "÷"),
+        "e" to listOf("€", "£", "≈", "≠"),
+        "g" to listOf("₾", "≥"),
+        "h" to listOf("₴", "–", "♥", "♦", "♠"),
+        "i" to listOf("∞"),
+        "j" to listOf("➔", "➤", "➜", "✖", "✕", "✦", "✔", "✓"),
+        "k" to listOf("₭", "⌘"),
+        "l" to listOf("≤", "⚡"),
+        "m" to listOf("₼", "·"),
+        "n" to listOf("₦", "№"),
+        "o" to listOf("°", "‰", "⌥"),
+        "p" to listOf("₱", "…", "§", "¶", "±"),
+        "q" to listOf("«", "“"),
+        "r" to listOf("₹", "₽", "√"),
+        "s" to listOf("$", "’", "★"),
+        "t" to listOf("₺", "₸"),
+        "v" to listOf("√"),
+        "w" to listOf("₩", "»", "”"),
+        "y" to listOf("¥"),
+        "z" to listOf("⚡")
     )
 
     fun getVariantsFor(label: String, upper: Boolean): List<String> {
-        val base = PluginRepository.variants[label.lowercase()] ?: variantsMap[label.lowercase()] ?: currencyVariants[label] ?: listOf(label)
+        val base = PluginRepository.variants[label.lowercase()] ?: variantsMap[label.lowercase()] ?: currencyVariants[label] ?: emptyList()
         val extras = extraVariants[label.lowercase()].orEmpty().filterNot { it == "☆" || it == "✧" }
-        val merged = (base + extras).distinct()
-        return if (upper) merged.map { it.uppercase() } else merged
+        val merged = (base + extras).filterNot { it.equals(label, ignoreCase = true) }.distinct()
+        return if (upper) merged.map(::uppercaseVariantPreservingSymbols) else merged
     }
 }
 
@@ -272,7 +297,7 @@ object KeyboardLayouts {
             KeyRow(listOf(c("4"), c("5"), c("6"), enter)),
             KeyRow(listOf(c("7"), c("8"), c("9"), if (phone) c("*") else c(".", ","))),
             KeyRow(
-                if (phone) listOf(c("+", "-", "+", "±"), c("0"), c("#"), space)
+                if (phone) listOf(c("+", "-", "±"), c("0"), c("#"), space)
                 else listOf(c("-"), c("0"), c("+"), space)
             )
         ))
@@ -284,11 +309,11 @@ object KeyboardLayouts {
     private fun back(w: Float) = KeyModel("⌫", KeyType.BACKSPACE, w)
     private val punctuation = listOf("!", ",", ".", "?", ":")
 
-    /** Long-press on «,» and «.» — as in Gboard: the default variant sits in the middle. */
-    private val COMMA_VARIANTS = listOf(";", ":", ",", "'", "\"")
+    /** Long-press on «,» and «.» — secondary symbols only (never duplicating the key itself). */
+    private val COMMA_VARIANTS = listOf(";", ":", "'", "\"")
     /** Amharic and Tigrinya: their own marks — ። (full stop), ፣ (comma), ፤ ፥ ፦ ፧ — on long-press of «.» and «,». */
-    private val ETH_PERIOD = listOf("?", "፧", "።", ".", "!", "፦")
-    private val ETH_COMMA = listOf("፤", "፥", "፣", ",", ";", ":")
+    private val ETH_PERIOD = listOf("?", "፧", "።", "!", "፦")
+    private val ETH_COMMA = listOf("፤", "፥", "፣", ";", ":")
 
     private fun withEthiopicPunct(rows: List<KeyRow>): List<KeyRow> = rows.map { r ->
         KeyRow(r.keys.map { k ->
@@ -300,7 +325,7 @@ object KeyboardLayouts {
             }
         }, r.heightWeight)
     }
-    private val PERIOD_VARIANTS = listOf("?", "!", "…", ".", ",", ":", "-")
+    private val PERIOD_VARIANTS = listOf("?", "!", "…", ",", ":", "-")
 
     /** A custom key beside the space bar on the letter layout: «,» and «.» get Gboard-style variants, anything else comes from the catalogue. */
     private fun slotKey(symbol: String): KeyModel? {
@@ -488,11 +513,12 @@ object KeyboardLayouts {
         // a plugin layout: without {space} it replaces only the upper rows, with {space} the whole keyboard
         val id = layoutId(lang, page)
         val custom = ScriptHost.layoutOverrides[id] ?: PluginRepository.layouts[id]
+        val spaceLabel = lang.activeDisplayLabel()
         if (custom != null && custom.any { r -> r.keys.any { it.type == KeyType.SPACE } }) {
             return custom.map { r ->
                 KeyRow(r.keys.map {
                     when (it.type) {
-                        KeyType.SPACE -> it.copy(label = lang.spaceLabel)
+                        KeyType.SPACE -> it.copy(label = spaceLabel)
                         KeyType.GLOBE -> it.copy(extraVariants = if (languages.size > 1) languages else emptyList())
                         else -> it
                     }
@@ -510,17 +536,17 @@ object KeyboardLayouts {
             // the number row is the same as on the letters (including its own editing in the editor):
             // 1–0 stay in place on all pages, the freed space is taken by the signs
             1 -> {
-                val base = UserLayouts.apply(custom ?: symbols1For(lang), order, bottom("ABC", lang.spaceLabel, false, globe, emoji, punct, languages))
+                val base = UserLayouts.apply(custom ?: symbols1For(lang), order, bottom("ABC", spaceLabel, false, globe, emoji, punct, languages))
                 if (withNumbers) UserLayouts.apply(listOf(numberRow), user[UserLayouts.NUMBERS]) + base else base
             }
             2 -> {
-                val base = UserLayouts.apply(custom ?: symbols2, order, bottom("ABC", lang.spaceLabel, false, globe, emoji, punct, languages))
+                val base = UserLayouts.apply(custom ?: symbols2, order, bottom("ABC", spaceLabel, false, globe, emoji, punct, languages))
                 if (withNumbers) UserLayouts.apply(listOf(numberRow), user[UserLayouts.NUMBERS]) + base else base
             }
             else -> {
                 val base = UserLayouts.apply(
                     custom ?: lettersFor(lang), order,
-                    bottom("?123", lang.spaceLabel, true, globe, emoji, punct, languages, leftSlot, rightSlot)
+                    bottom("?123", spaceLabel, true, globe, emoji, punct, languages, leftSlot, rightSlot)
                 )
                 val rows = if (withNumbers) UserLayouts.apply(listOf(numberRow), user[UserLayouts.NUMBERS]) + base else base
                 if (lang.composer == Composer.ETHIOPIC) withEthiopicPunct(rows) else rows
@@ -654,18 +680,60 @@ object KeyboardLayouts {
 }
 
 object EmojiRecents {
-    var items by mutableStateOf(listOf("😂", "❤️", "🔥", "✨", "👍", "🥹", "😍", "🎉"))
+    private val DEFAULTS = listOf("😂", "❤️", "🔥", "✨", "👍", "🥹", "😍", "🎉")
+    var items by mutableStateOf(DEFAULTS)
         private set
     private var loaded = false
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(WordPredictorEngine.DATA_PREFS, Context.MODE_PRIVATE)
 
+    /** Pure helper for sanitizing stored recent emoji lists (deduplicated, fallback-resolved, capped at 32). */
+    internal fun sanitizeRecentList(raw: List<String>, resolve: (String) -> String?): List<String> {
+        val seen = LinkedHashSet<String>()
+        for (entry in raw) {
+            val cleaned = resolve(entry)
+            if (!cleaned.isNullOrBlank()) {
+                seen += cleaned
+                if (seen.size >= 32) break
+            }
+        }
+        return seen.toList()
+    }
+
     fun load(context: Context) {
         if (loaded) return
         loaded = true
         val raw = prefs(context).getString("recent_emojis", null)
-        if (!raw.isNullOrBlank()) items = raw.split(",").filter { it.isNotBlank() }
+        if (!raw.isNullOrBlank()) {
+            val parsed = raw.split(",").filter { it.isNotBlank() }
+            val settings = runCatching { KeyboardPrefs.current(context) }.getOrDefault(KeyboardSettings())
+            val cleaned = sanitizeRecentList(parsed) {
+                EmojiRenderGuard.resolveForDisplay(context, it, settings.emojiStyle, settings.emojiFontVersion)
+            }
+            items = cleaned.ifEmpty { DEFAULTS }
+            if (cleaned != parsed) {
+                prefs(context).edit().putString("recent_emojis", items.joinToString(",")).apply()
+            }
+        }
+    }
+
+    /** Re-validates persisted recents after EmojiCompat initializes or style changes, purging stale invalid entries. */
+    fun sanitize(context: Context) {
+        val raw = prefs(context).getString("recent_emojis", null)
+        val source = if (!raw.isNullOrBlank()) raw.split(",").filter { it.isNotBlank() } else items
+        if (source.isEmpty()) return
+        val settings = runCatching { KeyboardPrefs.current(context) }.getOrDefault(KeyboardSettings())
+        val cleaned = sanitizeRecentList(source) {
+            EmojiRenderGuard.resolveForDisplay(context, it, settings.emojiStyle, settings.emojiFontVersion)
+        }
+        val next = cleaned.ifEmpty { DEFAULTS }
+        if (next != items || (raw != null && next.joinToString(",") != raw)) {
+            items = next
+            if (raw != null) {
+                prefs(context).edit().putString("recent_emojis", next.joinToString(",")).apply()
+            }
+        }
     }
 
     fun clear(context: Context) {
@@ -674,7 +742,11 @@ object EmojiRecents {
     }
 
     fun add(context: Context, emoji: String) {
-        items = (listOf(emoji) + items.filter { it != emoji }).take(32)
+        val settings = runCatching { KeyboardPrefs.current(context) }.getOrDefault(KeyboardSettings())
+        val safe = EmojiRenderGuard.resolveForDisplay(context, emoji, settings.emojiStyle, settings.emojiFontVersion)
+            ?: normalizeEmojiForRendering(emoji)
+        if (safe.isBlank()) return
+        items = (listOf(safe) + items.filter { it != safe }).take(32)
         prefs(context).edit().putString("recent_emojis", items.joinToString(",")).apply()
     }
 }
