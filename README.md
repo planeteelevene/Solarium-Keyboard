@@ -1,6 +1,6 @@
 # Solarium Keyboard
 
-An Android keyboard built with Kotlin, Jetpack Compose and the Material 3 Expressive components
+A fluid Android keyboard built with Kotlin, Jetpack Compose and the Material 3 Expressive components
 (`androidx.compose.material3` 1.5): `MaterialExpressiveTheme` with the expressive motion scheme,
 `MaterialShapes`, `LoadingIndicator`, wavy progress indicators and connected toggle button groups.
 Highly customizable and extensible with plugins and JavaScript mods.
