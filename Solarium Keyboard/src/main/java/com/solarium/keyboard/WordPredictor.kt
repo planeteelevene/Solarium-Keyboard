@@ -692,7 +692,13 @@ object WordPredictorEngine {
         "youll" to "you'll", "youd" to "you'd", "theyve" to "they've", "theyll" to "they'll",
         "theyd" to "they'd", "whos" to "who's", "wheres" to "where's", "whens" to "when's",
         "whys" to "why's", "hows" to "how's", "mustnt" to "mustn't", "neednt" to "needn't",
-        "shant" to "shan't", "aint" to "ain't", "oclock" to "o'clock", "yall" to "y'all", "definately" to "definitely",
+        "shant" to "shan't", "aint" to "ain't", "oclock" to "o'clock", "yall" to "y'all",
+        "itd" to "it'd", "thatll" to "that'll", "thatd" to "that'd",
+        "therell" to "there'll", "thered" to "there'd",
+        "whatll" to "what'll", "wholl" to "who'll", "whod" to "who'd",
+        "couldve" to "could've", "wouldve" to "would've", "shouldve" to "should've",
+        "mightve" to "might've", "mustve" to "must've", "maam" to "ma'am",
+        "definately" to "definitely",
         "seperate" to "separate", "occured" to "occurred", "untill" to "until",
         "wierd" to "weird", "beleive" to "believe", "goverment" to "government",
         "alot" to "a lot", "thankyou" to "thank you", "goodnight" to "good night",
@@ -763,7 +769,36 @@ object WordPredictorEngine {
 
     /** Пользовательские сокращения из настроек клавиатуры: «омв» → «on my way». Общие для всех языков. */
     @Volatile var myShortcuts: Map<String, String> = emptyMap()
-        private set
+        set(value) {
+            field = value
+            val lower = HashMap<String, String>(value.size)
+            for ((k, v) in value) if (k == k.lowercase()) lower[k] = v
+            for ((k, v) in value) lower.putIfAbsent(k.lowercase(), v)
+            myShortcutsLower = lower
+        }
+    @Volatile private var myShortcutsLower: Map<String, String> = emptyMap()
+
+    /**
+     * Resolves a user/default shortcut with exact-case priority (e.g. Dont -> Don't vs dont -> don't,
+     * Its -> It's vs its -> it's), falling back to case-insensitive lookup (e.g. abu -> Abubakar,
+     * DONT -> DON'T) and skipping identity mappings where target equals typed token.
+     */
+    fun resolveShortcut(token: String): String? {
+        if (token.isEmpty()) return null
+        val exact = myShortcuts[token]
+        if (exact != null) return exact.takeIf { it != token }
+        val lower = token.lowercase()
+        val fallback = myShortcutsLower[lower] ?: return null
+        if (fallback == token) return null
+        val isAllCaps = token.length > 1 && token.all { !it.isLetter() || it.isUpperCase() } && token.any { it.isLetter() }
+        val looksLikeLiteral = '@' in fallback || fallback.contains("://")
+        return when {
+            isAllCaps && !looksLikeLiteral -> fallback.uppercase()
+            token.first().isUpperCase() && fallback.firstOrNull()?.isLowerCase() == true && !looksLikeLiteral ->
+                fallback.replaceFirstChar { it.uppercase() }
+            else -> fallback
+        }
+    }
     @Volatile private var personalLoadedAt = 0L
 
     /**
@@ -1691,12 +1726,47 @@ object WordPredictorEngine {
         return out.toList()
     }
 
+    private fun isApostrophe(c: Char): Boolean = c == '\'' || c == '’'
+
+    private fun normalizeApostrophe(s: String): String =
+        if (s.indexOf('’') >= 0) s.replace('’', '\'') else s
+
+    private fun matchApostropheStyle(candidate: String, typed: String): String =
+        if (typed.indexOf('’') >= 0 && typed.indexOf('\'') < 0) candidate.replace('\'', '’') else candidate
+
+    private fun stripApostrophes(s: String): String =
+        if (s.indexOf('\'') >= 0 || s.indexOf('’') >= 0) s.replace("'", "").replace("’", "") else s
+
+    /** Returns true for English possessives whose stem is a known/learned/personal word or capitalized name. */
+    private fun isValidPossessive(lower: String, lang: KeyboardLanguage): Boolean {
+        if (lang.baseId != "en") return false
+        val norm = normalizeApostrophe(lower)
+        val stem = when {
+            norm.endsWith("'s") -> norm.dropLast(2)
+            norm.endsWith("s'") && norm.length >= 3 -> norm.dropLast(1)
+            else -> return false
+        }
+        if (stem.length < 2 || stem.any { !it.isLetter() && it != '-' }) return false
+        if (learned(lang, stem) || isPersonal(lang, stem)) return true
+        val own = dictFor(lang)
+        if (own != null && (own.rankOf(stem) >= 0 || stem in own.names || stem in own.mine)) return true
+        for ((_, d) in dicts) if (d !== own && (d.rankOf(stem) >= 0 || stem in d.names)) return true
+        return false
+    }
+
     /** Слово знакомо: есть в словаре любого загруженного языка с тем же алфавитом или набрано вами хотя бы дважды. */
     private fun isKnown(lower: String, lang: KeyboardLanguage): Boolean {
-        if (learned(lang, lower) || isPersonal(lang, lower)) return true
+        val norm = normalizeApostrophe(lower)
+        if (learned(lang, lower) || learned(lang, norm) || isPersonal(lang, lower) || isPersonal(lang, norm)) return true
         val own = dictFor(lang)
-        if (own != null && own.rankOf(lower) >= 0 && own.typos[lower] == null) return true
-        for ((_, d) in dicts) if (d !== own && d.rankOf(lower) >= 0) return true
+        if (own != null) {
+            if (own.rankOf(lower) >= 0 && own.typos[lower] == null) return true
+            if (norm != lower && own.rankOf(norm) >= 0 && own.typos[norm] == null) return true
+        }
+        for ((_, d) in dicts) {
+            if (d !== own && (d.rankOf(lower) >= 0 || (norm != lower && d.rankOf(norm) >= 0))) return true
+        }
+        if (isValidPossessive(norm, lang)) return true
         return false
     }
 
@@ -1840,7 +1910,7 @@ object WordPredictorEngine {
     private fun soundAlike(a: Char, b: Char) = "$a$b" in SOUND_ALIKE
 
     /** Мягкие буквы, которые чаще всего пропускают при быстром наборе. */
-    private fun softLetter(c: Char) = c == 'ь' || c == 'ъ' || c == 'й' || c == '\'' || c == '-'
+    private fun softLetter(c: Char) = c == 'ь' || c == 'ъ' || c == 'й' || isApostrophe(c) || c == '-'
 
     /**
      * Цена того, что вместо b нажали a. Если известно, куда попал палец, решает геометрия: касание у границы
@@ -1848,6 +1918,7 @@ object WordPredictorEngine {
      */
     private fun subCost(lang: KeyboardLanguage, a: Char, b: Char, touch: KeyTouch?): Float {
         if (a == b) return 0f
+        if (isApostrophe(a) && isApostrophe(b)) return 0f
         if (baseLetter(a) == baseLetter(b)) return Typo.subAccent
         val sound = if (soundAlike(a, b)) Typo.subSound else Typo.subFar
         if (touch != null && lang.keyPositions.containsKey(a) && lang.keyPositions.containsKey(b)) {
@@ -2263,11 +2334,14 @@ object WordPredictorEngine {
         prev: String,
         touches: List<KeyTouch?>?
     ): String? {
-        if (lower.length < 2 || lower.any { !it.isLetter() && it != '\'' && it != '-' }) return null
+        if (lower.length < 2 || lower.any { !it.isLetter() && !isApostrophe(it) && it != '-' }) return null
         if (!lang.autoCorrect || !hasDictionary(lang)) return null
+        val normLower = normalizeApostrophe(lower)
+        val hasApostrophe = normLower.indexOf('\'') >= 0
+        val strippedTyped = if (hasApostrophe) stripApostrophes(normLower) else ""
         val normal = strength == "NORMAL"
         val hasTouch = touches?.any { it != null } == true
-        val len = lower.length
+        val len = normLower.length
         // короткие слова часто сленг и сокращения («спс», «оч»): без данных о касаниях их не трогаем
         if (len == 2 && (!normal || !hasTouch)) return null
         if (len == 3 && !normal && !hasTouch) return null
@@ -2277,21 +2351,26 @@ object WordPredictorEngine {
         // набранное — начало частого слова («сег…одня», «пом…ощь»): скорее слово не дописали или сократили, чем
         // промахнулись мимо другого («все», «по»). Такое исправление должно быть намного убедительнее обычного
         // Исправление в другое слово должно быть не менее вероятным, чем лучшее продолжение набранного
-        val unfinished = unfinishedScore(lower, lang, prev).let { if (it == Float.MAX_VALUE) it else it + Typo.prefixSlack }
-        val all = nearWords(lower, lang, keep + 1f, 4, prev, touches)
-            .filter { if (len == 2) it.word.length == 2 && it.rank < 400 else true }
-        val cands = all.filter { it.word.startsWith(lower) || it.score <= unfinished }
+        val unfinished = unfinishedScore(normLower, lang, prev).let { if (it == Float.MAX_VALUE) it else it + Typo.prefixSlack }
+        val all = nearWords(normLower, lang, keep + 1f, 4, prev, touches)
+            .filter { cand ->
+                if (len == 2 && !(cand.word.length == 2 && cand.rank < 400)) return@filter false
+                // Never autocorrect a word typed with an apostrophe into its apostrophe-less form (e.g. Muhammad's -> Muhammads, we'd -> wed)
+                if (hasApostrophe && !cand.word.any(::isApostrophe) && stripApostrophes(cand.word) == strippedTyped) return@filter false
+                true
+            }
+        val cands = all.filter { it.word.startsWith(normLower) || it.score <= unfinished }
         val best = cands.firstOrNull()
-        val split = splitWords(lower, lang, normal)
+        val split = if (hasApostrophe) null else splitWords(normLower, lang, normal)
         if (split != null && split.second <= min(keep, unfinished) && (best == null || split.second < best.score)) return split.first
         if (best == null || best.score > keep) return null
         // дописывание наугад: «зна» может быть и «знаю», и «знал», и «знак» — не выбираем за человека
-        if (best.word.startsWith(lower) && cands.any { it !== best && it.word.startsWith(lower) && it.score - best.score < Typo.extAmbiguous }) return null
+        if (best.word.startsWith(normLower) && cands.any { it !== best && it.word.startsWith(normLower) && it.score - best.score < Typo.extAmbiguous }) return null
         val second = cands.getOrNull(1)
         // в осторожном режиме два почти равных варианта — не угадываем
         if (!normal && second != null && second.score - best.score < Typo.ambiguousSafe) return null
         // уверенное исправление — его не отменяет системная проверка
-        confident[uKey(lang, lower)] = keep - best.score >= 3f && (second == null || second.score - best.score >= 1.5f)
+        confident[uKey(lang, normLower)] = keep - best.score >= 3f && (second == null || second.score - best.score >= 1.5f)
         return best.word
     }
 
@@ -2363,19 +2442,23 @@ object WordPredictorEngine {
         if (clean.any { it.isDigit() }) return null
         // аббревиатуры и слова с заглавной внутри (iPhone, ООО) не трогаем
         if (clean.drop(1).any { it.isUpperCase() } && !clean.all { it.isUpperCase() }) return null
-        // «кто-» или «rock'» — слово ещё не дописано, а не опечатка
-        if (clean.last() == '-' || clean.last() == '\'') return null
+        // «кто-» или «rock'» / «rock’» — слово ещё не дописано, а не опечатка
+        if (clean.last() == '-' || isApostrophe(clean.last())) return null
         val lower = clean.lowercase()
-        if (isRejected(uKey(lang, lower))) return null
+        val normLower = normalizeApostrophe(lower)
+        if (isRejected(uKey(lang, lower)) || (normLower != lower && isRejected(uKey(lang, normLower)))) return null
+        // Protect capitalized possessives (e.g. Muhammad's, Sarah’s) from being stripped or overwritten
+        if (lang.baseId == "en" && clean.first().isUpperCase() && (normLower.endsWith("'s") || (normLower.endsWith("s'") && normLower.length >= 3))) return null
         val t = touches?.takeIf { it.size == clean.length }
         val prev = previous.trim().lowercase()
         // частая ошибка написания («пожалуста», «извени») — сразу, если вы сами так не пишете
-        val fix = omissionFix(lower, lang)
-            ?: typoFix(lang, lower, clean.first().isUpperCase())
-            ?: if (isKnown(lower, lang)) rareWordFix(lower, lang, strength, prev, t) ?: realWordFix(lower, lang, strength, prev, t)
-            else correctionLower(lower, lang, strength, prev, t)
+        val fix = omissionFix(normLower, lang)
+            ?: typoFix(lang, normLower, clean.first().isUpperCase())
+            ?: if (isKnown(normLower, lang)) rareWordFix(normLower, lang, strength, prev, t) ?: realWordFix(normLower, lang, strength, prev, t)
+            else correctionLower(normLower, lang, strength, prev, t)
         fix ?: return null
-        return applyCase(properCase(lang, fix), clean.first().isUpperCase(), clean.length > 1 && clean.all { it.isUpperCase() })
+        val styled = matchApostropheStyle(fix, clean)
+        return applyCase(properCase(lang, styled), clean.first().isUpperCase(), clean.length > 1 && clean.all { it.isUpperCase() })
     }
 
     /**
@@ -2404,11 +2487,19 @@ object WordPredictorEngine {
 
     private fun properCase(lang: KeyboardLanguage, w: String): String {
         // английское «i» всегда с заглавной — и само, и в сокращениях («im» → «I'm»)
-        if (lang.baseId == "en" && (w == "i" || w.startsWith("i'"))) return w.replaceFirstChar { it.uppercase() }
+        if (lang.baseId == "en" && (w == "i" || w.startsWith("i'") || w.startsWith("i’"))) return w.replaceFirstChar { it.uppercase() }
         val d = dictFor(lang) ?: return w
         // слово из «Моего словаря» подсказывается так, как его записали («анна» → «Анна»)
         d.mine[w]?.let { return it }
-        return if (w in d.names) w.replaceFirstChar { it.uppercase() } else w
+        val norm = normalizeApostrophe(w)
+        d.mine[norm]?.let { return matchApostropheStyle(it, w) }
+        if (norm.endsWith("'s") && norm.length > 3) {
+            val stem = norm.dropLast(2)
+            val suffix = w.takeLast(2)
+            d.mine[stem]?.let { return it + suffix }
+            if (stem in d.names) return stem.replaceFirstChar { it.uppercase() } + suffix
+        }
+        return if (norm in d.names) w.replaceFirstChar { it.uppercase() } else w
     }
 
     /**
@@ -2471,44 +2562,54 @@ object WordPredictorEngine {
     fun mergeSystem(word: String, own: String?, sys: SystemSpell.Result?, lang: KeyboardLanguage, strength: String): String? {
         if (sys == null || !sys.hasOpinion || !lang.autoCorrect) return own
         val clean = word.trim()
-        if (clean.length < 2 || clean.last() == '-' || clean.last() == '\'') return own
+        if (clean.length < 2 || clean.last() == '-' || isApostrophe(clean.last())) return own
         if (clean.drop(1).any { it.isUpperCase() } && !clean.all { it.isUpperCase() }) return own
         val lower = clean.lowercase()
+        val normLower = normalizeApostrophe(lower)
         // слово другой письменности (английское на русской раскладке) системная проверка этого языка не поймёт
-        if (!lang.keyPositions.containsKey(lower[0])) return own
-        if (isRejected(uKey(lang, lower)) || learned(lang, lower) || isPersonal(lang, lower)) return own
-        if (typoFix(lang, lower, clean.first().isUpperCase()) != null) return own
+        if (!lang.keyPositions.containsKey(normLower[0])) return own
+        if (isRejected(uKey(lang, lower)) || isRejected(uKey(lang, normLower)) ||
+            learned(lang, lower) || learned(lang, normLower) ||
+            isPersonal(lang, lower) || isPersonal(lang, normLower)
+        ) return own
+        if (typoFix(lang, normLower, clean.first().isUpperCase()) != null) return own
         if ((systemMisses[lang.id]?.size ?: 0) >= 3) return own
         if ((systemFalsePositives[lang.id]?.size ?: 0) >= 3) return own
         if (!sys.typo) {
-            if (own != null && confident[uKey(lang, lower)] == true) {
-                systemMisses.getOrPut(lang.id) { ConcurrentHashMap.newKeySet() } += lower
+            if (own != null && (confident[uKey(lang, lower)] == true || confident[uKey(lang, normLower)] == true)) {
+                systemMisses.getOrPut(lang.id) { ConcurrentHashMap.newKeySet() } += normLower
                 return own
             }
             return null
         }
-        val wordKnown = isKnown(lower, lang)
+        val wordKnown = isKnown(normLower, lang)
         if (wordKnown) {
-            if (own == null && (dictFor(lang)?.rankOf(lower) ?: Int.MAX_VALUE) < 20_000) {
-                systemFalsePositives.getOrPut(lang.id) { ConcurrentHashMap.newKeySet() } += lower
+            if (own == null && (dictFor(lang)?.rankOf(normLower) ?: Int.MAX_VALUE) < 20_000) {
+                systemFalsePositives.getOrPut(lang.id) { ConcurrentHashMap.newKeySet() } += normLower
             }
             return own
         }
-        val first = sys.suggestions.firstOrNull { sameScript(lang, it) } ?: return own
+        val firstRaw = sys.suggestions.firstOrNull { sameScript(lang, it) } ?: return own
+        val hasApostrophe = normLower.indexOf('\'') >= 0
+        // Do not let system spellcheck silently strip an apostrophe from a contraction or possessive
+        if (hasApostrophe && !firstRaw.any(::isApostrophe) && stripApostrophes(firstRaw).equals(stripApostrophes(normLower), ignoreCase = true)) {
+            return own
+        }
+        val first = matchApostropheStyle(firstRaw, clean)
         val cap = clean.first().isUpperCase()
         val allCaps = clean.length > 1 && clean.all { it.isUpperCase() }
-        if (own != null && sys.suggestions.take(3).any { it.equals(own, ignoreCase = true) }) return own
+        if (own != null && sys.suggestions.take(3).any { normalizeApostrophe(it).equals(normalizeApostrophe(own), ignoreCase = true) }) return own
         if (sys.recommended) return applyCase(first, cap, allCaps)
         if (own != null) return own
         // короткие слова без уверенной рекомендации не трогаем
-        if (strength != "NORMAL" || lower.length < 3) return null
+        if (strength != "NORMAL" || normLower.length < 3) return null
         // без рекомендации первый вариант берём, только если это действительно близкая опечатка
         val limit = when {
-            lower.length <= 4 -> 4.5f
-            lower.length <= 7 -> 7f
+            normLower.length <= 4 -> 4.5f
+            normLower.length <= 7 -> 7f
             else -> 9.5f
         }
-        return if (editCost(lang, lower, first.lowercase(), limit, null) <= limit) applyCase(first, cap, allCaps) else null
+        return if (editCost(lang, normLower, normalizeApostrophe(first.lowercase()), limit, null) <= limit) applyCase(first, cap, allCaps) else null
     }
 
     // ---------------------------------------------------------------- подсказки
@@ -2626,24 +2727,27 @@ object WordPredictorEngine {
         if (clean.isEmpty()) return nextWords(previous, undo, lang, capitalizeNext)
 
         val lower = clean.lowercase()
+        val normLower = normalizeApostrophe(lower)
         val allCaps = clean.length > 1 && clean.all { it.isUpperCase() }
         val cap = clean.first().isUpperCase()
         val sysOk = sys != null && sys.inDictionary && !sys.typo
-        val known = isKnown(lower, lang) || sysOk
+        val known = isKnown(normLower, lang) || sysOk
         val own = if (autoCorrect) autoCorrectionFor(clean, lang, strength, previous, touches) else null
         val fix = if (autoCorrect) mergeSystem(clean, own, sys, lang, strength) else null
         val sysTrusted = sys != null && (systemFalsePositives[lang.id]?.size ?: 0) < 3
         // варианты системной проверки — только для неизвестного слова, когда системный спеллчекер не ошибается на частых словах
         val sysAlt = if (!known && sysTrusted && sys.typo) {
-            sys.suggestions.filter { sameScript(lang, it) }.map { applyCase(it, cap, allCaps) }.filter { it != clean && it != fix }
+            sys.suggestions.filter { sameScript(lang, it) }
+                .map { applyCase(matchApostropheStyle(it, clean), cap, allCaps) }
+                .filter { it != clean && it != fix }
         } else emptyList()
         // слово уже набрано целиком (курсор поставили на него): дописывать нечего, нужны исправления
         val prevLower = previous.trim().lowercase()
-        val exact = if (wholeWord && !known) emptyList() else completions(lower, lang, 3, prevLower)
+        val exact = if (wholeWord && !known) emptyList() else completions(normLower, lang, 3, prevLower)
         // дописывание с опечаткой в набранной части встаёт впереди точного, только если оно заметно вероятнее
         // (у готового слова из словаря «похожие» только мешают: «или» → «ели»)
         val fuzzy = if (wholeWord || known) emptyList()
-        else fuzzyCompletions(lower, lang, prevLower, touches?.takeIf { it.size == clean.length }, 3)
+        else fuzzyCompletions(normLower, lang, prevLower, touches?.takeIf { it.size == clean.length }, 3)
         val merged = if (fuzzy.isEmpty()) exact else {
             val d = dictFor(lang)
             fun unified(w: String): Float {
@@ -2660,7 +2764,7 @@ object WordPredictorEngine {
             }
             out
         }
-        val comps = merged.map { applyCase(it, cap, allCaps) }.filter { it != clean && it != fix }
+        val comps = merged.map { applyCase(matchApostropheStyle(it, clean), cap, allCaps) }.filter { it != clean && it != fix }
 
         val chips = when {
             fix != null -> listOf(

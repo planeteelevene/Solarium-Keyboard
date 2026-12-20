@@ -238,7 +238,7 @@ internal fun LongPressPage(settings: KeyboardSettings) {
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(tr("Key")) },
                         singleLine = true,
-                        placeholder = { Text("г") }
+                        placeholder = { Text("e") }
                     )
                     OutlinedTextField(
                         value = symbols,
@@ -252,7 +252,7 @@ internal fun LongPressPage(settings: KeyboardSettings) {
                         },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text(tr("Symbols")) },
-                        placeholder = { Text("ғ г") }
+                        placeholder = { Text("é è") }
                     )
                     Text(tr("Hold the key without sliding to type the first symbol."),
                         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)

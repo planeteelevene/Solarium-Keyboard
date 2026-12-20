@@ -571,7 +571,7 @@ internal fun ToolbarPage(settings: KeyboardSettings) {
     val setScrollEnabled = LocalSettingsScrollEnabled.current
     val latestSettings by rememberUpdatedState(settings)
 
-    val rowSpacing = 6.dp
+    val rowSpacing = 2.dp
     val rowSpacingPx = with(density) { rowSpacing.toPx() }
     val fallbackStridePx = with(density) { 62.dp.toPx() }
 

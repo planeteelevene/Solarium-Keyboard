@@ -3,27 +3,27 @@
 
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- нужно SpeechRecognizer: без него системная служба распознавания не принимает запрос от клавиатуры -->
+    <!-- Required for SpeechRecognizer so the system speech service accepts requests from the keyboard -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- новые скриншоты сами попадают в историю буфера (включается в настройках буфера) -->
+    <!-- Allows new screenshots to appear automatically in clipboard history (when enabled in settings) -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
-    <!-- обновления по воздуху: скачанный с GitHub APK открывается системной установкой -->
+    <!-- Over-the-air updates: downloaded APK from GitHub opens via the system package installer -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- без этого на Android 11+ система скрывает сервис распознавания речи -->
+    <!-- Without this on Android 11+, the system hides speech recognition services -->
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
-        <!-- окно распознавания речи, если службы распознавания нет -->
+        <!-- Speech recognition activity fallback when no recognition service is installed -->
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
-        <!-- название системной проверки правописания в настройках -->
+        <!-- Displays the system spell checker name in settings -->
         <intent>
             <action android:name="android.service.textservice.SpellCheckerService" />
         </intent>

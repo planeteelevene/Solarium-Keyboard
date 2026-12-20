@@ -27,7 +27,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 111111
-        versionName = "11.11.11A"
+        versionName = "11.11.11B"
         vectorDrawables {
             useSupportLibrary = true
         }
@@ -92,7 +92,7 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
-        // API Material 3 Expressive (MaterialShapes, MotionScheme.expressive, LoadingIndicator) пока помечены экспериментальными
+        // Material 3 Expressive APIs (MaterialShapes, MotionScheme.expressive, LoadingIndicator) are currently experimental
         freeCompilerArgs += "-opt-in=androidx.compose.material3.ExperimentalMaterial3ExpressiveApi"
     }
 
@@ -102,12 +102,12 @@ android {
     }
 
     testOptions {
-        // проверки качества исправлений и свайпа гоняются на компьютере, без телефона
+        // Autocorrect and glide typing quality checks run locally without a device
         unitTests.isReturnDefaultValues = true
     }
 
     lint {
-        // lint-проверки из material3 1.5 (Expressive) собраны под более новый AGP и роняют lintVital — сборку не прерываем
+        // Material 3 1.5 (Expressive) lint checks target a newer AGP and fail lintVital — keep release builds passing
         checkReleaseBuilds = false
     }
 
@@ -255,21 +255,21 @@ dependencies {
     implementation("androidx.compose.material3:material3:1.5.0-alpha13")
     implementation("androidx.compose.material:material-icons-extended")
 
-    // пароли и логины из Google Паролей (и других служб автозаполнения) в строке подсказок, как в Gboard
+    // Passwords and usernames from Google Password Manager (and other autofill services) in the suggestion strip
     implementation("androidx.autofill:autofill:1.1.0")
 
-    // исправление текста Gemini Nano прямо на телефоне (через AICore, без ключа и интернета)
+    // On-device Gemini Nano proofreading via AICore (no API key or internet required)
     implementation("com.google.mlkit:genai-proofreading:1.0.0-beta1")
-    // исправление текста с помощью Claude (ключ API пользователя)
+    // Proofreading via Claude using the user's API key
     implementation("com.anthropic:anthropic-java:2.34.0")
 
     implementation("io.coil-kt:coil-compose:2.6.0")
     implementation("io.coil-kt:coil-gif:2.6.0")
 
-    // JavaScript для модов (плагинов со скриптами): чистая Java, работает в режиме интерпретатора
+    // JavaScript runtime for scripted mods/plugins (pure Java interpreter mode)
     implementation("org.mozilla:rhino:1.7.15")
 
-    // ставит baseline-профили Compose при установке: быстрее первый показ клавиатуры и прокрутка
+    // Installs Compose baseline profiles for faster initial keyboard display and scrolling
     implementation("androidx.profileinstaller:profileinstaller:1.3.1")
 
     implementation("androidx.emoji2:emoji2:1.7.0")
@@ -279,4 +279,23 @@ dependencies {
     }
 
     testImplementation("junit:junit:4.13.2")
+}
+
+// Guard: fail the build if any Russian locale resource folder (values-ru, *-rRU, etc.) is added.
+val verifyNoRussianLocaleResources = tasks.register("verifyNoRussianLocaleResources") {
+    val resDir = file("src/main/res")
+    doLast {
+        val forbidden = resDir.listFiles()
+            ?.filter { it.isDirectory && Regex("(^|-)ru($|-)|-rRU($|-)").containsMatchIn(it.name) }
+            .orEmpty()
+        if (forbidden.isNotEmpty()) {
+            throw GradleException(
+                "Forbidden Russian locale resource directories found: ${forbidden.joinToString { it.name }}"
+            )
+        }
+    }
+}
+
+tasks.named("preBuild") {
+    dependsOn(verifyNoRussianLocaleResources)
 }

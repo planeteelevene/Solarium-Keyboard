@@ -85,7 +85,7 @@ object IconStore {
         add(IconSlot("incognito", "Incognito", top))
         add(IconSlot("settings", "Settings", top))
         add(IconSlot("hide", "Hide keyboard", top))
-        add(IconSlot("layout_swap", "Fix layout (dfg → вап)", top))
+        add(IconSlot("layout_swap", "Fix layout (switched script)", top))
         val keys = "Keys"
         add(IconSlot("globe", "Switch language", keys))
         add(IconSlot("emoji_key", "Emoji key", keys))

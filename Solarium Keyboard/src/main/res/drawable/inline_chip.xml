@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- фон чипа подсказки автозаполнения (пароли, логины); цвет задаётся тонировкой под тему клавиатуры -->
+<!-- Autofill suggestion chip background (passwords, usernames); colour is tinted to match the keyboard theme. -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
     <solid android:color="#FFFFFFFF" />
     <corners android:radius="18dp" />

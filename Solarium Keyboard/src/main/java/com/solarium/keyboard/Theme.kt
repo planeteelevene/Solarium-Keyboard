@@ -284,8 +284,15 @@ fun ExpressiveTheme(settings: KeyboardSettings, appUi: Boolean = false, content:
         resolveColorScheme(context, dark, settings.themeMode == "AMOLED", settings, keyboardPalette = !appUi)
     }
     val font = remember(settings.fontStyle, settings.customFontVersion) { FontRepository.resolve(context, settings) }
-    // The selected typography also applies to the app's settings screens.
-    val uiFont = remember(font, appUi, settings.fontStyle) { font }
+    val uiFont = remember(
+        font,
+        appUi,
+        settings.separateAppFont,
+        settings.appFontStyle,
+        settings.appCustomFontVersion
+    ) {
+        if (appUi && settings.separateAppFont) FontRepository.resolveApp(context, settings) else font
+    }
     val typography = remember(uiFont) { typographyWith(uiFont) }
     if (appUi) {
         val view = LocalView.current

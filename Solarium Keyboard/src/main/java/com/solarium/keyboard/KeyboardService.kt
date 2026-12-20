@@ -162,6 +162,7 @@ internal val AUTO_PAIRS = mapOf(
 )
 internal val AUTO_PAIR_CLOSERS = AUTO_PAIRS.values.toSet()
 private val SINGLE_QUOTE_OPENERS = setOf('\'', '‘')
+private val DOUBLE_QUOTE_OPENERS = setOf('"', '“')
 private val SINGLE_QUOTE_PREFIX_OPENERS = setOf('(', '[', '{', '«', '<', '‹', '"', '“')
 
 internal sealed class AutoPairAction {
@@ -170,6 +171,8 @@ internal sealed class AutoPairAction {
     data class InsertPair(val open: Char, val close: Char) : AutoPairAction()
 }
 
+private fun isAdjacentWordChar(ch: Char?): Boolean = ch != null && ch.isLetterOrDigit()
+
 internal fun shouldAutoPairSingleQuote(beforeChar: Char?): Boolean {
     if (beforeChar == null) return true
     if (beforeChar.isLetterOrDigit()) return false
@@ -177,11 +180,13 @@ internal fun shouldAutoPairSingleQuote(beforeChar: Char?): Boolean {
 }
 
 internal fun resolveAutoPairAction(ch: Char, beforeChar: Char?, afterChar: Char?): AutoPairAction {
-    // Apostrophe/contraction guard: single quotes (' or ‘) immediately after a letter or digit
+    val adjacentLetter = isAdjacentWordChar(beforeChar) || isAdjacentWordChar(afterChar)
+    // Apostrophe/contraction guard: single quotes (' or ‘) adjacent to a letter or digit
     // bypass paired-symbol logic completely and insert a single character.
     if (ch in SINGLE_QUOTE_OPENERS) {
         if (beforeChar != null && beforeChar.isLetterOrDigit()) return AutoPairAction.Bypass
         if (ch in AUTO_PAIR_CLOSERS && afterChar == ch) return AutoPairAction.SkipClosing
+        if (isAdjacentWordChar(afterChar)) return AutoPairAction.Bypass
         val close = AUTO_PAIRS[ch]
         if (close != null && shouldAutoPairSingleQuote(beforeChar)) {
             return AutoPairAction.InsertPair(ch, close)
@@ -191,6 +196,10 @@ internal fun resolveAutoPairAction(ch: Char, beforeChar: Char?, afterChar: Char?
     // Overtype / skip-closing matches strictly the exact closing character (" -> ", ” -> ”, ’ -> ’, ) -> ), etc.).
     if (ch in AUTO_PAIR_CLOSERS && afterChar == ch) {
         return AutoPairAction.SkipClosing
+    }
+    // Context-aware double quotes (" or “): insert a single mark when adjacent to a letter or digit.
+    if (ch in DOUBLE_QUOTE_OPENERS && adjacentLetter) {
+        return AutoPairAction.Bypass
     }
     val close = AUTO_PAIRS[ch]
     if (close != null) return AutoPairAction.InsertPair(ch, close)
@@ -1529,7 +1538,7 @@ class ComposeKeyboardService : InputMethodService(),
             delay(24L)
             val touches = touchesOf(word)
             val shortcut = if (word.isNotEmpty()) PluginRepository.shortcuts[word] ?: PluginRepository.shortcuts[word.lowercase()] else null
-            val myShortcut = if (word.isNotEmpty() && shortcut == null) WordPredictorEngine.myShortcuts[word] ?: WordPredictorEngine.myShortcuts[word.lowercase()] else null
+            val myShortcut = if (word.isNotEmpty() && shortcut == null) WordPredictorEngine.resolveShortcut(word) else null
             val prev2 = if (flags.isPassword) "" else wordBeforePrevious(prev)
             val extra = if (ScriptHost.has("suggest")) ScriptHost.suggestions(word, prev) else emptyList()
             val snap = withContext(Dispatchers.Default) {
@@ -1714,7 +1723,8 @@ class ComposeKeyboardService : InputMethodService(),
                 autoSpace = false
             }
         }
-        if (!compoundLetter && (ch == null || (!isWordLetter(ch) && !ch.isWhitespace()))) tokenHasSymbol = true
+        val midWordMark = composing.isNotEmpty() && (ch == '\'' || ch == '’' || ch == '-')
+        if (!compoundLetter && !midWordMark && (ch == null || (!isWordLetter(ch) && !ch.isWhitespace()))) tokenHasSymbol = true
         if (ch != null && ch.isWhitespace()) tokenHasSymbol = false
         // a letter right after a swiped word starts a new word
         if (glideWord && composing.isNotEmpty() && (compoundLetter || ch?.isLetter() == true)) {
@@ -1736,7 +1746,7 @@ class ComposeKeyboardService : InputMethodService(),
             typeCjk(ic, comp, text, ch)
             return
         }
-        if (compoundLetter || (ch != null && (isWordLetter(ch) || ((ch == '\'' || ch == '-') && composing.isNotEmpty())))) {
+        if (compoundLetter || (ch != null && (isWordLetter(ch) || ((ch == '\'' || ch == '’' || ch == '-') && composing.isNotEmpty())))) {
             undo = null
             autoSpace = false
             if (comp != Composer.NONE) {
@@ -2033,16 +2043,27 @@ class ComposeKeyboardService : InputMethodService(),
         val pluginMap = PluginRepository.shortcuts
         val myMap = WordPredictorEngine.myShortcuts
         if ((pluginMap.isEmpty() && myMap.isEmpty()) || flags.isPassword) return false
-        var token: String? = composing.takeIf {
-            it.isNotEmpty() && (pluginMap.containsKey(it) || myMap.containsKey(it))
+        var token: String? = null
+        var expandedText: String? = null
+        if (composing.isNotEmpty()) {
+            val p = pluginMap[composing]?.let { PluginTemplates.expand(it, clipboard = firstTextClip()) }
+            val m = if (p == null) WordPredictorEngine.resolveShortcut(composing) else null
+            if (p != null || m != null) {
+                token = composing
+                expandedText = p ?: m
+            }
         }
         if (token == null && PluginRepository.hasSymbolShortcuts && tokenHasSymbol) {
             val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
-            token = Regex("\\S+$").find(before)?.value?.takeIf { pluginMap.containsKey(it) || myMap.containsKey(it) }
+            val sym = Regex("\\S+$").find(before)?.value
+            if (sym != null && pluginMap.containsKey(sym)) {
+                token = sym
+                expandedText = pluginMap[sym]?.let { PluginTemplates.expand(it, clipboard = firstTextClip()) }
+            }
         }
         val t = token ?: return false
-        val text = pluginMap[t]?.let { PluginTemplates.expand(it, clipboard = firstTextClip()) }
-            ?: myMap[t] ?: return false
+        val text = expandedText ?: return false
+        if (text == t) return false
         ic.beginBatchEdit()
         if (composing.isNotEmpty()) {
             ic.finishComposingText()
@@ -2057,7 +2078,7 @@ class ComposeKeyboardService : InputMethodService(),
         undo = UndoAutoCorrectState(t, "$text ")
         autoSpace = false
         lastActionWasSpace = false
-        lastCommittedWord = ""
+        lastCommittedWord = text.substringAfterLast(' ')
         lastTypedChar = ' '
         schedulePredictions()
         return true

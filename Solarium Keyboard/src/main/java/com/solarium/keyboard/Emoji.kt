@@ -689,14 +689,12 @@ object EmojiStyles {
     private const val CELL = 64
     private const val GRID = 16
 
-    private val REMOVED_PACKS = setOf("blob")
+    private val REMOVED_PACKS = setOf("blob", GOOGLE, "noto", OPENMOJI)
 
-    private val PACK_ORDER = listOf(TWEMOJI, GOOGLE, OPENMOJI, SAMSUNG, FACEBOOK, MICROSOFT)
+    private val PACK_ORDER = listOf(TWEMOJI, SAMSUNG, FACEBOOK, MICROSOFT)
 
     private val KNOWN_META: Map<String, Pair<String, String>> = mapOf(
         TWEMOJI to ("Twemoji (Discord, X)" to "CC-BY 4.0"),
-        GOOGLE to ("Google Noto Emoji" to "Apache 2.0"),
-        OPENMOJI to ("OpenMoji" to "CC BY-SA 4.0"),
         SAMSUNG to ("Samsung One UI 8.5" to "Built-in font"),
         FACEBOOK to ("Facebook Emoji" to "Built-in font"),
         MICROSOFT to ("Microsoft Emoji" to "Built-in font")
@@ -705,8 +703,6 @@ object EmojiStyles {
     /** Fallback static registry (used in pure JVM tests without an Android Context). */
     val defaultBuiltIn: List<EmojiPackDef> = listOf(
         EmojiPackDef(TWEMOJI, "Twemoji (Discord, X)", "CC-BY 4.0", EmojiPackKind.SPRITE, "emoji/twemoji"),
-        EmojiPackDef(GOOGLE, "Google Noto Emoji", "Apache 2.0", EmojiPackKind.SPRITE, "emoji/google"),
-        EmojiPackDef(OPENMOJI, "OpenMoji", "CC BY-SA 4.0", EmojiPackKind.SPRITE, "emoji/openmoji"),
         EmojiPackDef(SAMSUNG, "Samsung One UI 8.5", "Built-in font", EmojiPackKind.FONT, "emoji/samsung/Samsung One UI 8.5 Emoji.ttf"),
         EmojiPackDef(FACEBOOK, "Facebook Emoji", "Built-in font", EmojiPackKind.FONT, "emoji/facebook/Facebook Emoji.ttf"),
         EmojiPackDef(MICROSOFT, "Microsoft Emoji", "Built-in font", EmojiPackKind.FONT, "emoji/microsoft/Microsoft Emoji Package.ttf")
@@ -719,14 +715,11 @@ object EmojiStyles {
         return when (trimmed.lowercase()) {
             "system" -> SYSTEM
             "custom" -> CUSTOM
-            "noto" -> GOOGLE
-            "blob" -> SYSTEM
+            "noto", "google", "openmoji", "blob" -> SYSTEM
             "samsung" -> SAMSUNG
             "facebook" -> FACEBOOK
             "microsoft" -> MICROSOFT
-            "google" -> GOOGLE
             "twemoji" -> TWEMOJI
-            "openmoji" -> OPENMOJI
             else -> trimmed.lowercase().takeIf { it !in REMOVED_PACKS } ?: SYSTEM
         }
     }

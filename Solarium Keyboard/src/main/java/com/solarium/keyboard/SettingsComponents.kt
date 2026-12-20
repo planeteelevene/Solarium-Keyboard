@@ -803,7 +803,7 @@ internal fun StylePreview(settings: KeyboardSettings, spec: WavySpec) {
                 }
             }
             Row(Modifier.fillMaxWidth().height(keyH), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                (if (I18n.isEnglish) listOf("h", "e", "l", "l", "o", "!") else listOf("п", "р", "и", "в", "е", "т")).forEachIndexed { i, ch ->
+                listOf("h", "e", "l", "l", "o", "!").forEachIndexed { i, ch ->
                     val pressed = i == 2
                     Box(
                         Modifier.weight(1f).fillMaxHeight()

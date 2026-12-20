@@ -144,14 +144,23 @@ object FontRepository {
     private var bundled: FontFamily? = null
     private var customVersion = -1L
     private var custom: FontFamily? = null
+    private var customAppVersion = -1L
+    private var customApp: FontFamily? = null
 
-    fun resolve(context: Context, s: KeyboardSettings): FontFamily = when (s.fontStyle) {
+    fun resolve(context: Context, s: KeyboardSettings): FontFamily =
+        resolveByStyle(context, s.fontStyle, s.customFontVersion, isApp = false)
+
+    fun resolveApp(context: Context, s: KeyboardSettings): FontFamily =
+        if (s.separateAppFont) resolveByStyle(context, s.appFontStyle, s.appCustomFontVersion, isApp = true)
+        else resolve(context, s)
+
+    private fun resolveByStyle(context: Context, style: String, version: Long, isApp: Boolean): FontFamily = when (style) {
         "SYSTEM" -> FontFamily.SansSerif
         "SERIF" -> FontFamily.Serif
         "MONOSPACE" -> FontFamily.Monospace
         "PIXEL" -> pixel
         "QILKA" -> qilka(context) ?: bundled(context) ?: FontFamily.SansSerif
-        "CUSTOM" -> custom(context, s.customFontVersion) ?: bundled(context) ?: FontFamily.SansSerif
+        "CUSTOM" -> (if (isApp) customApp(context, version) else custom(context, version)) ?: bundled(context) ?: FontFamily.SansSerif
         else -> bundled(context) ?: FontFamily.SansSerif
     }
 
@@ -268,6 +277,17 @@ object FontRepository {
             } else null
         }
         return custom
+    }
+
+    private fun customApp(context: Context, version: Long): FontFamily? {
+        if (version != customAppVersion) {
+            customAppVersion = version
+            val f = File(context.filesDir, KeyboardPrefs.CUSTOM_APP_FONT_FILENAME)
+            customApp = if (f.exists() && f.length() > 0L) {
+                runCatching { FontFamily(AndroidTypeface.createFromFile(f)) }.getOrNull()
+            } else null
+        }
+        return customApp
     }
 }
 

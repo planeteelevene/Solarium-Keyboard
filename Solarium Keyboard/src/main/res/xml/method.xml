@@ -5,11 +5,6 @@
     android:supportsInlineSuggestions="true">
 
     <subtype
-        android:imeSubtypeLocale="ru_RU"
-        android:imeSubtypeMode="keyboard"
-        android:label="@string/subtype_ru" />
-
-    <subtype
         android:imeSubtypeLocale="en_GB"
         android:languageTag="en-GB"
         android:imeSubtypeMode="keyboard"

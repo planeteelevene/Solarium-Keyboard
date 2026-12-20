@@ -204,7 +204,7 @@ enum class SettingsPage(val title: String, val subtitle: String, val icon: Image
     SIZE("Size and position", "Height, width, floating mode and one-handed mode", Icons.Rounded.Straighten, ExpressiveShapePreset.CLOVER_4),
     KEYS("Keys and buttons", "Number row, buttons beside the space bar, long-press symbols", Icons.Rounded.Keyboard, ExpressiveShapePreset.CLOVER_4),
     LAYOUT("Custom key layout", "Swap any keys around: letters, numbers, space, comma, emoji…", Icons.Rounded.SwapHoriz, ExpressiveShapePreset.SUNNY_8),
-    LONG_PRESS("Long-press symbols", "Custom symbols on any key: ғ on «г», $ on «d»", Icons.Rounded.TouchApp, ExpressiveShapePreset.FLOWER_6),
+    LONG_PRESS("Long-press symbols", "Custom symbols on any key: é on «e», £ on «p»", Icons.Rounded.TouchApp, ExpressiveShapePreset.FLOWER_6),
     ANIMATIONS("Animations", "Key presses, custom animations, speed, hints and panels", Icons.Rounded.Animation, ExpressiveShapePreset.CLOVER_4),
     TOOLBAR("Toolbar", "Button order and visibility", Icons.Rounded.DragIndicator, ExpressiveShapePreset.FLOWER_6),
     LANGUAGES("Languages", "Layouts, Chinese and Japanese input, suggestion dictionaries", Icons.Rounded.Language, ExpressiveShapePreset.COOKIE_12),
@@ -273,7 +273,11 @@ internal object PhotoPermissionPrompt {
     var pending by mutableStateOf(false)
 }
 
-internal fun importCustomFont(context: Context, uri: Uri): String? = runCatching {
+internal fun importCustomFont(
+    context: Context,
+    uri: Uri,
+    fileName: String = KeyboardPrefs.CUSTOM_FONT_FILENAME
+): String? = runCatching {
     var name = "CustomFont.ttf"
     context.contentResolver.query(uri, null, null, null, null)?.use { c ->
         val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -285,7 +289,7 @@ internal fun importCustomFont(context: Context, uri: Uri): String? = runCatching
         temp.delete()
         return null
     }
-    temp.copyTo(File(context.filesDir, KeyboardPrefs.CUSTOM_FONT_FILENAME), overwrite = true)
+    temp.copyTo(File(context.filesDir, fileName), overwrite = true)
     temp.delete()
     name
 }.getOrNull()
@@ -489,7 +493,7 @@ private fun SettingsPageScaffold(
         topBar = {
             Surface(
                 color = cs.surfaceContainer,
-                tonalElevation = 2.dp,
+                tonalElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.fillMaxWidth()) {
@@ -1321,7 +1325,7 @@ internal fun AboutContent(
                     Text("@planeteelevene", maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
                 }
                 FilledTonalButton(
-                    onClick = { openUrl("https://github.com/planeteelevene/Solarium-Keyboard") },
+                    onClick = { openUrl("https://github.com/planeteelevene") },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(16.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
@@ -1448,14 +1452,9 @@ private fun LicensesPage() {
         GroupItem(shape = RoundedCornerShape(24.dp)) {
             Text(
                 "Twemoji © Twitter / jdecked — CC-BY 4.0\n" +
-                    "Noto Emoji © Google — Apache 2.0\n" +
-                    "OpenMoji © HfG Schwäbisch Gmünd — CC BY-SA 4.0\n" +
                     "Emoji names: Unicode CLDR — Unicode License\n" +
                     "Pinyin: mozillazg/pinyin-data, phrase-pinyin-data — MIT; OpenCC — Apache 2.0\n" +
                     "Word frequencies: hermitdave/FrequencyWords — MIT\n" +
-                    "Russian word pairs: Google Books Ngram Viewer (v20200217) — CC BY 3.0\n" +
-                    "Russian word pairs and triples: OpenSubtitles 2018 (OPUS, opus.nlpl.eu, P. Lison & J. Tiedemann); " +
-                    "Leipzig Corpora Collection (web 2019, news 2023, Wikipedia 2021) — CC BY 4.0\n" +
                     "Amharic word list: Leipzig Corpora Collection (Wikipedia 2021, community 2017) — CC BY 4.0\n" +
                     "English word pairs: Peter Norvig, count_1w / count_2w (from Google Web 1T)\n" +
                     "Nunito font — SIL OFL 1.1",

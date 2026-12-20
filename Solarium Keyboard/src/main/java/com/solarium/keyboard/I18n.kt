@@ -5,7 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 // ============================================================================
-// UI LANGUAGE: British English (default), Spanish, Russian, German, French, etc.
+// UI LANGUAGE: British English (default), Spanish, German, French, etc.
 // ============================================================================
 
 object I18n {
@@ -24,7 +24,6 @@ object I18n {
 /** Substitutions {0}, {1}…: tr("Dictionary “{0}”: {1} words", name, n). */
 fun tr(s: String): String = when {
     I18n.lang.startsWith("es") -> ES_EXTRA[s] ?: ES_STRINGS[s] ?: s
-    I18n.lang.startsWith("ru") -> RU_STRINGS[s] ?: ES_STRINGS[s] ?: s
     I18n.lang.startsWith("de") -> DE_STRINGS[s] ?: ES_STRINGS[s] ?: s
     I18n.lang.startsWith("fr") -> FR_STRINGS[s] ?: ES_STRINGS[s] ?: s
     else -> s

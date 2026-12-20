@@ -271,17 +271,24 @@ class KeyboardFixesTest {
             "Obsolete 'blob' emoji pack must not appear in default built-in registry",
             EmojiStyles.defaultBuiltIn.any { it.id.equals("blob", ignoreCase = true) }
         )
+        assertFalse(
+            "Removed 'google' emoji pack must not appear in default built-in registry",
+            EmojiStyles.defaultBuiltIn.any { it.id.equals(EmojiStyles.GOOGLE, ignoreCase = true) }
+        )
+        assertFalse(
+            "Removed 'openmoji' emoji pack must not appear in default built-in registry",
+            EmojiStyles.defaultBuiltIn.any { it.id.equals(EmojiStyles.OPENMOJI, ignoreCase = true) }
+        )
         val ids = EmojiStyles.defaultBuiltIn.map { it.id }.toSet()
         assertTrue(EmojiStyles.TWEMOJI in ids)
-        assertTrue(EmojiStyles.GOOGLE in ids)
-        assertTrue(EmojiStyles.OPENMOJI in ids)
         assertTrue(EmojiStyles.SAMSUNG in ids)
         assertTrue(EmojiStyles.FACEBOOK in ids)
         assertTrue(EmojiStyles.MICROSOFT in ids)
 
-        // Legacy and renamed style normalization
-        assertEquals(EmojiStyles.GOOGLE, EmojiStyles.normalizeStyle("noto"))
-        assertEquals(EmojiStyles.GOOGLE, EmojiStyles.normalizeStyle("GOOGLE"))
+        // Legacy and removed style normalization
+        assertEquals(EmojiStyles.SYSTEM, EmojiStyles.normalizeStyle("noto"))
+        assertEquals(EmojiStyles.SYSTEM, EmojiStyles.normalizeStyle("GOOGLE"))
+        assertEquals(EmojiStyles.SYSTEM, EmojiStyles.normalizeStyle("openmoji"))
         assertEquals(EmojiStyles.SAMSUNG, EmojiStyles.normalizeStyle("SAMSUNG"))
         assertEquals(EmojiStyles.FACEBOOK, EmojiStyles.normalizeStyle("Facebook"))
         assertEquals(EmojiStyles.MICROSOFT, EmojiStyles.normalizeStyle("microsoft"))

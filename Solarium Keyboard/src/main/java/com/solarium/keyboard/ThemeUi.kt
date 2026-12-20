@@ -172,13 +172,9 @@ internal fun keyboardIsDark(settings: KeyboardSettings): Boolean {
     }
 }
 
-private fun compactRows(english: Boolean): List<List<MiniKey>> = if (english) listOf(
+private fun compactRows(@Suppress("UNUSED_PARAMETER") english: Boolean): List<List<MiniKey>> = listOf(
     listOf("q", "w", "e", "r", "t").map { MiniKey(it, KeyType.CHARACTER, 1f) },
     listOf(MiniKey("⇧", KeyType.SHIFT, 1.35f), MiniKey("a", KeyType.CHARACTER, 1f), MiniKey("s", KeyType.CHARACTER, 1f), MiniKey("d", KeyType.CHARACTER, 1f), MiniKey("⌫", KeyType.BACKSPACE, 1.35f)),
-    listOf(MiniKey("?123", KeyType.MODE_SYMBOLS, 1.35f), MiniKey(" ", KeyType.SPACE, 2.7f), MiniKey("↵", KeyType.ENTER, 1.55f))
-) else listOf(
-    listOf("й", "ц", "у", "к", "е").map { MiniKey(it, KeyType.CHARACTER, 1f) },
-    listOf(MiniKey("⇧", KeyType.SHIFT, 1.35f), MiniKey("ф", KeyType.CHARACTER, 1f), MiniKey("ы", KeyType.CHARACTER, 1f), MiniKey("в", KeyType.CHARACTER, 1f), MiniKey("⌫", KeyType.BACKSPACE, 1.35f)),
     listOf(MiniKey("?123", KeyType.MODE_SYMBOLS, 1.35f), MiniKey(" ", KeyType.SPACE, 2.7f), MiniKey("↵", KeyType.ENTER, 1.55f))
 )
 

@@ -185,6 +185,10 @@ data class KeyboardSettings(
     val fontStyle: String = "ROUNDED",
     val customFontName: String = "",
     val customFontVersion: Long = 0L,
+    val separateAppFont: Boolean = false,
+    val appFontStyle: String = "ROUNDED",
+    val appCustomFontName: String = "",
+    val appCustomFontVersion: Long = 0L,
     // --- цвета ---
     val colorSource: String = "DYNAMIC",          // DYNAMIC (обои) | SEED (свой цвет)
     val seedColor: Int = 0xFF6750A4.toInt(),
@@ -489,6 +493,7 @@ data class KeyboardSettings(
 object KeyboardPrefs {
     const val PREFS_NAME = "solarium_keyboard_v7_prefs"
     const val CUSTOM_FONT_FILENAME = "custom_keyboard_font.ttf"
+    const val CUSTOM_APP_FONT_FILENAME = "custom_app_font.ttf"
 
     private val state = mutableStateOf(KeyboardSettings())
     private var listener: SharedPreferences.OnSharedPreferenceChangeListener? = null
@@ -551,6 +556,7 @@ object KeyboardPrefs {
 
     private fun read(p: SharedPreferences): KeyboardSettings {
         val font = p.getString("font_style", "ROUNDED")
+        val appFont = p.getString("app_font_style", "ROUNDED")
         return KeyboardSettings(
             themeMode = p.getString("theme_mode", "SYSTEM") ?: "SYSTEM",
             // до 96 dp — для планшетов (на телефоне ползунок доходит до 68)
@@ -584,6 +590,10 @@ object KeyboardPrefs {
             fontStyle = if (font == null || font == "DEFAULT") "ROUNDED" else font,
             customFontName = p.getString("custom_font_name", "") ?: "",
             customFontVersion = p.getLong("custom_font_version", 0L),
+            separateAppFont = p.getBoolean("separate_app_font", false),
+            appFontStyle = if (appFont == null || appFont == "DEFAULT") "ROUNDED" else appFont,
+            appCustomFontName = p.getString("app_custom_font_name", "") ?: "",
+            appCustomFontVersion = p.getLong("app_custom_font_version", 0L),
             colorSource = p.getString("color_source", "DYNAMIC") ?: "DYNAMIC",
             seedColor = p.getInt("seed_color", 0xFF6750A4.toInt()),
             kbColorSource = p.getString("kb_color_source", "DYNAMIC") ?: "DYNAMIC",
@@ -791,10 +801,10 @@ object KeyboardPrefs {
             "show_hints", "show_header", "number_pad", "floating_keyboard", "liquid_glass", "glass_merge", "myanmar_visual", "show_suggestions", "inline_calculator", "enter_hold_send", "show_mic_button", "voice_auto_stop", "suggestions_full_width", "show_emoji_key", "show_globe_key", "panel_animations",
             "backspace_swipe", "fast_backspace_repeat", "swipe_down_hide", "clipboard_history", "clipboard_space_after_paste", "auto_clean_messy_paste", "clipboard_pinned_top", "clipboard_hide_on_type", "classic_settings_ui", "show_keyboard_preview", "instant_input", "glide_typing", "glide_trail", "swipe_up_hint",
             "space_long_press", "auto_pair", "incognito", "dict_auto_download", "punctuation_keys", "keep_symbol_pages_open", "smart_punctuation", "static_photo_blur", "dynamic_shadows",
-            "system_spellcheck", "edit_bar", "auto_space_punct", "auto_code_detect", "eco_mode", "eco_press", "eco_panels", "eco_blur", "eco_trail", "eco_preview", "eco_haptics", "eco_sound", "eco_suggestions", "dash_merge", "clip_screenshots", "correct_everywhere", "dynamic_zones", "ai_voice_cleanup", "tools_button", "pinned_tools", "landscape_split"
+            "system_spellcheck", "edit_bar", "auto_space_punct", "auto_code_detect", "eco_mode", "eco_press", "eco_panels", "eco_blur", "eco_trail", "eco_preview", "eco_haptics", "eco_sound", "eco_suggestions", "dash_merge", "clip_screenshots", "correct_everywhere", "dynamic_zones", "ai_voice_cleanup", "tools_button", "pinned_tools", "landscape_split", "separate_app_font"
         ).forEach { put(it, 'b') }
         listOf(
-            "theme_mode", "accent_shape_preset", "haptic_mode", "font_style", "color_source", "kb_color_source", "one_handed", "space_swipe", "space_swipe_vertical", "clipboard_offer_position", "clipboard_compact_offer", "photo_fit",
+            "theme_mode", "accent_shape_preset", "haptic_mode", "font_style", "app_font_style", "color_source", "kb_color_source", "one_handed", "space_swipe", "space_swipe_vertical", "clipboard_offer_position", "clipboard_compact_offer", "photo_fit",
             "eco_when", "globe_long_press", "tools_long_press", "window_blur", "hold_mode", "ai_provider", "space_long_action", "languages", "auto_correct_strength", "translate_target", "gemini_model", "anthropic_model", "openai_model", "groq_model", "openrouter_model", "toolbar_order", "toolbar_hidden", "edit_bar_order", "edit_bar_hidden", "user_layouts",
             "space_left_key", "space_right_key", "mic_action", "popup_style", "key_variants", "sound_style", "emoji_style", "clipboard_keep", "app_language", "design_style", "shape_amount", "skin_options", "anim_press", "anim_popup", "anim_panel", "custom_anims", "lang_layouts"
         ).forEach { put(it, 's') }
@@ -813,7 +823,7 @@ object KeyboardPrefs {
                         else -> false
                     }
                     'b' -> (v as? Boolean)?.let { putBoolean(k, it) } != null
-                    's' -> (v as? String)?.takeIf { !(k == "font_style" && it == "CUSTOM") }?.let { putString(k, it) } != null
+                    's' -> (v as? String)?.takeIf { !((k == "font_style" || k == "app_font_style") && it == "CUSTOM") }?.let { putString(k, it) } != null
                     else -> false
                 }
                 if (ok) n++
@@ -883,7 +893,7 @@ object KeyboardPrefs {
             val keys = values.keys()
             while (keys.hasNext()) {
                 val k = keys.next()
-                if (k == "bg_image_version" || k == "bg_is_video" || k == "custom_font_version" || k == "custom_font_name" || k == "emoji_font_version") continue
+                if (k == "bg_image_version" || k == "bg_is_video" || k == "custom_font_version" || k == "custom_font_name" || k == "app_custom_font_version" || k == "app_custom_font_name" || k == "emoji_font_version") continue
                 if (k in SecretBox.SECRET_PREFS) continue
                 val item = values.optJSONObject(k) ?: continue
                 // тип берём из приложения, а не из файла: копия от другой версии могла хранить число иначе
@@ -899,6 +909,7 @@ object KeyboardPrefs {
                 n++
             }
             if (values.optJSONObject("font_style")?.optString("v") == "CUSTOM") putString("font_style", "ROUNDED")
+            if (values.optJSONObject("app_font_style")?.optString("v") == "CUSTOM") putString("app_font_style", "ROUNDED")
             // файлы шрифта эмодзи и фона из копии не переносятся — свой стиль эмодзи без файла не включаем
             if (values.optJSONObject("emoji_style")?.optString("v") == "CUSTOM") putString("emoji_style", "SYSTEM")
         }
@@ -926,8 +937,25 @@ object KeyboardPrefs {
         }
     }
 
+    fun saveCustomAppFont(context: Context, name: String) = edit(context) {
+        putBoolean("separate_app_font", true)
+        putString("app_font_style", "CUSTOM")
+        putString("app_custom_font_name", name)
+        putLong("app_custom_font_version", System.currentTimeMillis())
+    }
+
+    fun resetCustomAppFont(context: Context) {
+        File(context.filesDir, CUSTOM_APP_FONT_FILENAME).delete()
+        edit(context) {
+            putString("app_font_style", "ROUNDED")
+            putString("app_custom_font_name", "")
+            putLong("app_custom_font_version", System.currentTimeMillis())
+        }
+    }
+
     fun resetAll(context: Context) {
         File(context.filesDir, CUSTOM_FONT_FILENAME).delete()
+        File(context.filesDir, CUSTOM_APP_FONT_FILENAME).delete()
         File(context.filesDir, EMOJI_FONT_FILENAME).delete()
         File(context.filesDir, BG_IMAGE_FILENAME).delete()
         edit(context) { clear() }

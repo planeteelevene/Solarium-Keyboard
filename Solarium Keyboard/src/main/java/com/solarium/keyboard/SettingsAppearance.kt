@@ -155,12 +155,34 @@ internal fun FontPage(settings: KeyboardSettings) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
+    val fontOptions = listOf(
+        "ROUNDED" to "Rounded",
+        "QILKA" to "Qilka Bold",
+        "SYSTEM" to "System",
+        "SERIF" to "Serif",
+        "MONOSPACE" to "Monospace",
+        "PIXEL" to "Pixel"
+    )
+    fun fontSubtitle(style: String, customName: String): String =
+        if (style == "CUSTOM") "Custom font: $customName" else (fontOptions.firstOrNull { it.first == style }?.second ?: "Rounded")
+
     val fontLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) scope.launch {
             val name = withContext(Dispatchers.IO) { importCustomFont(context, uri) }
             if (name != null) {
                 KeyboardPrefs.saveCustomFont(context, name)
                 Toast.makeText(context, "Font ‘$name’ applied", Toast.LENGTH_SHORT).show()
+            } else Toast.makeText(context, "Choose a valid .ttf or .otf font file", Toast.LENGTH_LONG).show()
+        }
+    }
+    val appFontLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
+        if (uri != null) scope.launch {
+            val name = withContext(Dispatchers.IO) {
+                importCustomFont(context, uri, KeyboardPrefs.CUSTOM_APP_FONT_FILENAME)
+            }
+            if (name != null) {
+                KeyboardPrefs.saveCustomAppFont(context, name)
+                Toast.makeText(context, "App font ‘$name’ applied", Toast.LENGTH_SHORT).show()
             } else Toast.makeText(context, "Choose a valid .ttf or .otf font file", Toast.LENGTH_LONG).show()
         }
     }
@@ -174,9 +196,10 @@ internal fun FontPage(settings: KeyboardSettings) {
             }
         }
         ChoiceItem(
-            Icons.Rounded.TextFields, "Font family",
-            if (settings.fontStyle == "CUSTOM") "Custom font: ${settings.customFontName}" else "Rounded",
-            listOf("ROUNDED" to "Rounded", "QILKA" to "Qilka Bold", "SYSTEM" to "System", "SERIF" to "Serif", "MONOSPACE" to "Monospace", "PIXEL" to "Pixel"),
+            Icons.Rounded.TextFields,
+            if (settings.separateAppFont) "Keyboard font family" else "Font family",
+            fontSubtitle(settings.fontStyle, settings.customFontName),
+            fontOptions,
             settings.fontStyle
         ) { f -> KeyboardPrefs.edit(context) { putString("font_style", f) } }
         SliderItem(
@@ -187,7 +210,7 @@ internal fun FontPage(settings: KeyboardSettings) {
         )
         ActionItem(
             icon = Icons.Rounded.FontDownload,
-            title = "Import a font",
+            title = if (settings.separateAppFont) "Import keyboard font" else "Import a font",
             subtitle = ".ttf or .otf file",
             onClick = { fontLauncher.launch("*/*") },
             trailing = if (settings.customFontName.isNotEmpty()) {
@@ -198,6 +221,50 @@ internal fun FontPage(settings: KeyboardSettings) {
                 }
             } else null
         )
+    }
+    SettingsSection("App font", keywords = listOf("app font", "separate", "settings font", "interface font", "keyboard font")) {
+        ToggleItem(
+            icon = Icons.Rounded.TextFormat,
+            title = "Separate app font",
+            subtitle = if (settings.separateAppFont) "The app uses its own font independent of the keyboard"
+            else "App menus and settings use the keyboard font",
+            checked = settings.separateAppFont
+        ) { enabled ->
+            KeyboardPrefs.edit(context) {
+                putBoolean("separate_app_font", enabled)
+                if (enabled && !KeyboardPrefs.prefs(context).contains("app_font_style")) {
+                    putString("app_font_style", if (settings.fontStyle == "CUSTOM") "ROUNDED" else settings.fontStyle)
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = settings.separateAppFont,
+            enter = expandVertically(spring(dampingRatio = 0.8f, stiffness = 400f)) + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                ChoiceItem(
+                    Icons.Rounded.TextFields,
+                    "App font family",
+                    fontSubtitle(settings.appFontStyle, settings.appCustomFontName),
+                    fontOptions,
+                    settings.appFontStyle
+                ) { f -> KeyboardPrefs.edit(context) { putString("app_font_style", f) } }
+                ActionItem(
+                    icon = Icons.Rounded.FontDownload,
+                    title = "Import app font",
+                    subtitle = ".ttf or .otf file",
+                    onClick = { appFontLauncher.launch("*/*") },
+                    trailing = if (settings.appCustomFontName.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { KeyboardPrefs.resetCustomAppFont(context) }) {
+                                Icon(Icons.Rounded.DeleteOutline, "Remove app font", tint = cs.error)
+                            }
+                        }
+                    } else null
+                )
+            }
+        }
     }
 }
 

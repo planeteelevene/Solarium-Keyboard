@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Android 12+. В системную копию (и при переносе на новый телефон) попадают только словарь Т9
-  (выученные слова, пары слов, «Мой словарь») и настройки. Ключи API в настройках зашифрованы
-  ключом из Android Keystore, который не копируется, — на другом устройстве они просто пустые.
-  Шрифты, фоны, история буфера в файлах и кэш словарей не копируются.
-  Так словарь не пропадает при переустановке клавиатуры.
+  Android 12+. System backup and device transfer only include the prediction dictionary
+  (learned words, word pairs, "My dictionary") and settings. API keys in settings are encrypted
+  with an Android Keystore key that is not backed up, so they stay empty on another device.
+  Fonts, backgrounds, clipboard history files and dictionary caches are excluded.
+  This keeps your personal dictionary intact across reinstalls.
 -->
 <data-extraction-rules>
     <cloud-backup>

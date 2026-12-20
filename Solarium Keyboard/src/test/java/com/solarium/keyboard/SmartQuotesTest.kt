@@ -23,8 +23,15 @@ class SmartQuotesTest {
         assertEquals(AutoPairAction.SkipClosing, resolveAutoPairAction('\'', '\'', '\''))
         assertEquals(AutoPairAction.SkipClosing, resolveAutoPairAction('’', 'o', '’'))
 
-        // Mismatched styles do NOT overtype each other
-        assertEquals(AutoPairAction.InsertPair('"', '"'), resolveAutoPairAction('"', 'o', '”'))
+        // Mismatched styles do NOT overtype each other (and adjacent letter inserts single quote)
+        assertEquals(AutoPairAction.Bypass, resolveAutoPairAction('"', 'o', '”'))
+        assertEquals(AutoPairAction.Bypass, resolveAutoPairAction('"', 'o', null))
+        assertEquals(AutoPairAction.Bypass, resolveAutoPairAction('"', null, 'h'))
+        assertEquals(AutoPairAction.Bypass, resolveAutoPairAction('“', 'o', null))
+        assertEquals(AutoPairAction.Bypass, resolveAutoPairAction('“', null, 'h'))
+        assertEquals(AutoPairAction.Bypass, resolveAutoPairAction('\'', null, 'h'))
+        assertEquals(AutoPairAction.Bypass, resolveAutoPairAction('‘', null, 'h'))
+        assertEquals(AutoPairAction.InsertPair('"', '"'), resolveAutoPairAction('"', ' ', ' '))
         assertEquals(AutoPairAction.Bypass, resolveAutoPairAction('”', 'o', '"'))
         assertEquals(AutoPairAction.Bypass, resolveAutoPairAction('\'', '‘', '’'))
         assertEquals(AutoPairAction.Bypass, resolveAutoPairAction('’', 'o', '\''))
