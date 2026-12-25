@@ -14,6 +14,15 @@ android {
     base.archivesName.set("Solarium-Keyboard")
     compileSdk = 35
     ndkVersion = "28.2.13676358"
+
+    applicationVariants.all {
+        if (buildType.name == "release") {
+            outputs.all {
+                (this as? com.android.build.gradle.internal.api.BaseVariantOutputImpl)?.outputFileName =
+                    "Solarium Keyboard V${versionName}.apk"
+            }
+        }
+    }
     /*
     externalNativeBuild {
         ndkBuild {
