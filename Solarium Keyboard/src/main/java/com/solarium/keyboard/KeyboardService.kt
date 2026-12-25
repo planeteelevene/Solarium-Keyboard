@@ -319,7 +319,31 @@ class ComposeKeyboardService : InputMethodService(),
     private var expSelEnd = -1
     private var lastCommittedWord = ""
     private var lastTypedChar: Char? = null
-    private var undo: UndoAutoCorrectState? = null
+    private var inputFieldId: Int = 0
+    private val undoTracker = UndoRevertTracker()
+    private var undo: UndoAutoCorrectState?
+        get() = undoTracker.pending
+        set(value) {
+            if (value == null) undoTracker.clearPending()
+            else undoTracker.record(
+                originalWord = value.originalWord,
+                committedText = value.committedText,
+                fieldId = if (value.fieldId != 0) value.fieldId else inputFieldId,
+                startOffset = value.startOffset,
+                endOffset = value.endOffset
+            )
+        }
+
+    private fun recordUndo(originalWord: String, committedText: String, startOffset: Int) {
+        val endOffset = if (startOffset >= 0) startOffset + committedText.length else -1
+        undoTracker.record(
+            originalWord = originalWord,
+            committedText = committedText,
+            fieldId = inputFieldId,
+            startOffset = startOffset,
+            endOffset = endOffset
+        )
+    }
     private var autoSpace = false
     private var lastActionWasSpace = false
     private var charBeforeSpace: Char? = null
@@ -771,11 +795,25 @@ class ComposeKeyboardService : InputMethodService(),
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        if (!restarting) {
+            inputFieldId++
+            undoTracker.clearAll()
+        }
         // the app is in focus again after the recognition window — commit what was spoken (slightly later: the field needs to come alive)
         if (VoiceBridge.hasPending) serviceScope.launch {
             delay(150)
             commitPendingVoice()
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_DEL && (event?.repeatCount ?: 0) == 0 &&
+            composing.isEmpty() && undoTracker.pending != null && settings.backspaceUndoAutocorrect
+        ) {
+            deleteBackward()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
@@ -1152,6 +1190,13 @@ class ComposeKeyboardService : InputMethodService(),
         }
         kb.numberPad = settings.numberPad && (cls == InputType.TYPE_CLASS_NUMBER || cls == InputType.TYPE_CLASS_PHONE)
         kb.phoneField = cls == InputType.TYPE_CLASS_PHONE
+        kb.numericField = numeric
+        if (numeric || flags.isPassword) {
+            kb.suggestions = SuggestionChipModel.EMPTY_ROW
+            kb.pendingSuggestionAction = null
+            GrammarAndAutocorrectProcessor.lastRevertState = null
+            undoTracker.clearAll()
+        }
         tapWord = null
         // a soft restart of the same field (apps often do it on selection change) must not
         // switch selection mode off — reset it only on a real field change
@@ -1285,7 +1330,18 @@ class ComposeKeyboardService : InputMethodService(),
         }
         lastCommittedWord = ""
         lastTypedChar = null
-        undo = null
+        // Preserve pending undo if this selection update merely reflects the just-committed replacement
+        val keepPendingUndo = undoTracker.pending?.let { pending ->
+            val beforeNow = runCatching {
+                currentInputConnection?.getTextBeforeCursor(pending.committedText.length + 2, 0)?.toString()
+            }.getOrNull()
+            undoTracker.isStillAtReplacement(inputFieldId, newSelStart, newSelEnd, beforeNow)
+        } ?: false
+        if (!keepPendingUndo) {
+            undoTracker.clearAll()
+        }
+        GrammarAndAutocorrectProcessor.lastRevertState = null
+        kb.pendingSuggestionAction = null
         autoSpace = false
         lastActionWasSpace = false
         glideWord = false
@@ -1508,8 +1564,9 @@ class ComposeKeyboardService : InputMethodService(),
         }
         if (kb.candidates.isNotEmpty()) kb.candidates = emptyList()
         updateZones()
-        if (!flags.suggestions) {
+        if (!flags.suggestions || kb.numberPad || kb.numericField) {
             kb.suggestions = SuggestionChipModel.EMPTY_ROW
+            kb.pendingSuggestionAction = null
             precomputed = null
             precomputedOwn = null
             precomputedFor = ""
@@ -1710,6 +1767,9 @@ class ComposeKeyboardService : InputMethodService(),
     }
 
     private fun typeCharacterIn(ic: InputConnection, text: String, touch: KeyTouch?, typingShift: ShiftState) {
+        GrammarAndAutocorrectProcessor.lastRevertState = null
+        kb.pendingSuggestionAction = null
+        undoTracker.clearAll()
         val afterSpace = lastActionWasSpace
         lastActionWasSpace = false
         val ch = text.singleOrNull()
@@ -1987,12 +2047,15 @@ class ComposeKeyboardService : InputMethodService(),
         val after = runCatching { ic.getTextAfterCursor(1, 0) }.getOrNull()?.toString().orEmpty()
         if (after.isNotEmpty() && isWordLetter(after[0])) return false
         if (l > 0 && before[l - 1] in "@#/_\\.:") return false
+        if (undoTracker.isSuppressed(tail)) return false
         val correction = resolveCorrection(tail) ?: return false
+        val startOffset = if (expSelStart >= tail.length) expSelStart - tail.length else -1
+        val committed = correction + suffix
         ic.beginBatchEdit()
         icDeleteBefore(ic, tail.length)
-        icCommit(ic, correction + suffix)
+        icCommit(ic, committed)
         ic.endBatchEdit()
-        undo = UndoAutoCorrectState(tail, correction + suffix)
+        recordUndo(tail, committed, startOffset)
         if (' ' !in correction) learn(lastCommittedWord, correction)
         lastCommittedWord = correction.substringAfterLast(' ')
         autoSpace = false
@@ -2014,22 +2077,23 @@ class ComposeKeyboardService : InputMethodService(),
                 icCommit(ic, suffix)
                 autoSpace = false
             }
-            undo = null
+            undoTracker.clearAll()
             requestAutoCapNow()
             schedulePredictions()
             return
         }
-        val correction = resolveCorrection(word)
+        val startOffset = composingStart.takeIf { it >= 0 } ?: selectionStart()
+        val correction = if (undoTracker.isSuppressed(word)) null else resolveCorrection(word)
         if (correction != null) {
             val committed = correction + suffix
             icCommit(ic, committed)
-            undo = UndoAutoCorrectState(word, committed)
+            recordUndo(word, committed, startOffset)
             // the corrected word is learned too — frequency and word pairs grow, as in Gboard
             if (' ' !in correction) learn(lastCommittedWord, correction)
             lastCommittedWord = correction.substringAfterLast(' ')
         } else {
             icCommit(ic, word + suffix)
-            undo = null
+            undoTracker.clearAll()
             learn(lastCommittedWord, word)
             lastCommittedWord = word
         }
@@ -2045,18 +2109,20 @@ class ComposeKeyboardService : InputMethodService(),
         if ((pluginMap.isEmpty() && myMap.isEmpty()) || flags.isPassword) return false
         var token: String? = null
         var expandedText: String? = null
-        if (composing.isNotEmpty()) {
+        var fromComposing = false
+        if (composing.isNotEmpty() && !undoTracker.isSuppressed(composing) && !WordPredictorEngine.isCorrectionRejected(kb.language, composing)) {
             val p = pluginMap[composing]?.let { PluginTemplates.expand(it, clipboard = firstTextClip()) }
             val m = if (p == null) WordPredictorEngine.resolveShortcut(composing) else null
             if (p != null || m != null) {
                 token = composing
                 expandedText = p ?: m
+                fromComposing = true
             }
         }
         if (token == null && PluginRepository.hasSymbolShortcuts && tokenHasSymbol) {
             val before = ic.getTextBeforeCursor(64, 0)?.toString().orEmpty()
             val sym = Regex("\\S+$").find(before)?.value
-            if (sym != null && pluginMap.containsKey(sym)) {
+            if (sym != null && !undoTracker.isSuppressed(sym) && pluginMap.containsKey(sym)) {
                 token = sym
                 expandedText = pluginMap[sym]?.let { PluginTemplates.expand(it, clipboard = firstTextClip()) }
             }
@@ -2064,18 +2130,27 @@ class ComposeKeyboardService : InputMethodService(),
         val t = token ?: return false
         val text = expandedText ?: return false
         if (text == t) return false
-        ic.beginBatchEdit()
-        if (composing.isNotEmpty()) {
-            ic.finishComposingText()
-            composing = ""
-            composingStart = -1
+        val committed = "$text "
+        val startOffset = if (fromComposing) {
+            composingStart.takeIf { it >= 0 } ?: selectionStart()
+        } else {
+            if (expSelStart >= t.length) expSelStart - t.length else -1
         }
-        ic.deleteSurroundingText(t.length, 0)
-        ic.commitText("$text ", 1)
+        ic.beginBatchEdit()
+        if (fromComposing) {
+            // Atomically replace composing span so expSelStart stays exact and no spurious selection jump clears undo
+            icCommit(ic, committed)
+        } else {
+            if (composing.isNotEmpty()) {
+                ic.finishComposingText()
+                composing = ""
+                composingStart = -1
+            }
+            icDeleteBefore(ic, t.length)
+            icCommit(ic, committed)
+        }
         ic.endBatchEdit()
-        expectUnknown()
-        // the expansion can be undone with the "↶" chip, like a normal auto-correction
-        undo = UndoAutoCorrectState(t, "$text ")
+        recordUndo(t, committed, startOffset)
         autoSpace = false
         lastActionWasSpace = false
         lastCommittedWord = text.substringAfterLast(' ')
@@ -2134,19 +2209,23 @@ class ComposeKeyboardService : InputMethodService(),
         } else {
             val wordBefore = ic.getTextBeforeCursor(32, 0)?.toString()?.takeIf { it.isNotEmpty() && !it.endsWith(" ") }?.split(Regex("\\s+"))?.lastOrNull().orEmpty()
             val contraction = GrammarAndAutocorrectProcessor.checkContractionOnSpace(wordBefore, settings.smartContractionAutocorrect)
-            if (contraction != null && wordBefore.isNotEmpty()) {
+            if (contraction != null && wordBefore.isNotEmpty() && !undoTracker.isSuppressed(wordBefore) && !WordPredictorEngine.isCorrectionRejected(kb.language, wordBefore)) {
+                val startOffset = if (expSelStart >= wordBefore.length) expSelStart - wordBefore.length else -1
+                val committed = "$contraction "
                 ic.beginBatchEdit()
                 icDeleteBefore(ic, wordBefore.length)
-                icCommit(ic, "$contraction ")
+                icCommit(ic, committed)
                 ic.endBatchEdit()
-                undo = null
+                GrammarAndAutocorrectProcessor.lastRevertState = null
+                recordUndo(wordBefore, committed, startOffset)
                 lastActionWasSpace = true
                 lastSpaceTime = now
                 schedulePredictions()
                 return
             }
             icCommit(ic, " ")
-            undo = null
+            undoTracker.clearAll()
+            GrammarAndAutocorrectProcessor.lastRevertState = null
         }
         charBeforeSpace = prevChar
         if (prevChar != null && prevChar in ".!?") requestAutoCap()
@@ -2165,15 +2244,23 @@ class ComposeKeyboardService : InputMethodService(),
             }
             return
         }
+        kb.pendingSuggestionAction = null
         val inputConn = currentInputConnection
         val revert = GrammarAndAutocorrectProcessor.handleBackspaceRevert(settings.backspaceUndoAutocorrect)
         if (revert != null && inputConn != null) {
             val textBefore = inputConn.getTextBeforeCursor(revert.fixedWord.length + 1, 0)?.toString().orEmpty()
-            if (textBefore.endsWith(revert.fixedWord + " ") || textBefore.endsWith(revert.fixedWord)) {
+            val delCount = when {
+                textBefore.endsWith(revert.fixedWord + " ") -> revert.fixedWord.length + 1
+                textBefore.endsWith(revert.fixedWord) -> revert.fixedWord.length
+                else -> 0
+            }
+            if (delCount > 0) {
                 inputConn.beginBatchEdit()
-                inputConn.deleteSurroundingText(textBefore.length, 0)
-                inputConn.commitText(revert.typedWord, 1)
+                icDeleteBefore(inputConn, delCount)
+                icSetComposing(inputConn, revert.typedWord)
                 inputConn.endBatchEdit()
+                WordPredictorEngine.rejectCorrection(kb.language, revert.typedWord)
+                kb.showActionToast(ActionFeedback.MSG_UNDONE)
                 schedulePredictions()
                 return
             }
@@ -2234,23 +2321,43 @@ class ComposeKeyboardService : InputMethodService(),
             }
             val before = composing
             val trimmed = if (composing.length >= 2 && composing.last().isLowSurrogate()) composing.dropLast(2) else composing.dropLast(1)
-            if (trimmed.isEmpty()) icCommit(ic, "") else icSetComposing(ic, trimmed)
+            if (trimmed.isEmpty()) {
+                // User deleted the entire composing word (including a reverted word) — clear any temporary suppression
+                // and rejection so retyping the same word starts fresh in the composing/suggestion pipeline.
+                undoTracker.suppressedToken?.let { WordPredictorEngine.clearRejection(kb.language, it) }
+                WordPredictorEngine.clearRejection(kb.language, before)
+                undoTracker.clearSuppressed()
+                icCommit(ic, "")
+            } else {
+                icSetComposing(ic, trimmed)
+            }
             trimTouches(before, trimmed)
             schedulePredictions()
             return
         }
-        val u = undo
-        if (u != null) {
-            ic.beginBatchEdit()
-            icDeleteBefore(ic, u.committedText.length)
-            icSetComposing(ic, u.originalWord)
-            ic.endBatchEdit()
-            undo = null
-            // a cancelled correction isn't repeated for a while; the word isn't remembered forever — ⌫ is often pressed
-            // not to undo, and one accidental undo was enough for the typo ("teh") to never be corrected again
-            WordPredictorEngine.rejectCorrection(kb.language, u.originalWord)
-            schedulePredictions()
-            return
+        val pending = undoTracker.pending
+        if (pending != null) {
+            if (settings.backspaceUndoAutocorrect) {
+                val beforeCursor = runCatching {
+                    ic.getTextBeforeCursor(pending.committedText.length + 2, 0)?.toString()
+                }.getOrNull()
+                val u = undoTracker.consumeForBackspace(inputFieldId, expSelStart, expSelEnd, beforeCursor)
+                if (u != null) {
+                    ic.beginBatchEdit()
+                    icDeleteBefore(ic, u.committedText.length)
+                    icSetComposing(ic, u.originalWord)
+                    ic.endBatchEdit()
+                    autoSpace = false
+                    lastActionWasSpace = false
+                    tokenHasSymbol = false
+                    noCorrectWord = false
+                    kb.showActionToast(ActionFeedback.MSG_UNDONE)
+                    schedulePredictions()
+                    return
+                }
+            } else {
+                undoTracker.clearPending()
+            }
         }
         // while ⌫ is held (repeat every ~55 ms) don't read the field: an extra query to the app on every character
         val now = SystemClock.uptimeMillis()
@@ -3192,24 +3299,52 @@ class ComposeKeyboardService : InputMethodService(),
 
     override fun pickSuggestion(chip: SuggestionChipModel) {
         if (chip.isEmpty) return
+        kb.pendingSuggestionAction = null
+        GrammarAndAutocorrectProcessor.lastRevertState = null
+        if (chip.isSaveWord) {
+            val savedWord = chip.commitWord.trim()
+            if (savedWord.isNotEmpty()) {
+                HapticsEngine.keyPress(this, inputView, settings, false)
+                WordPredictorEngine.saveUserWord(this, kb.language, savedWord)
+                Toast.makeText(this, tr("“{0}” saved to dictionary", savedWord), Toast.LENGTH_SHORT).show()
+                val icSave = currentInputConnection
+                if (icSave != null && composing.isNotEmpty()) {
+                    icCommit(icSave, "$savedWord ")
+                    charBeforeAutoSpace = savedWord.lastOrNull()
+                    lastCommittedWord = savedWord
+                    autoSpace = true
+                    lastActionWasSpace = false
+                    if (kb.shift == ShiftState.SINGLE) kb.shift = ShiftState.OFF
+                }
+                schedulePredictions()
+            }
+            return
+        }
         if (chip.isGrammar) {
             val ic = currentInputConnection ?: return
             val orig = chip.originalGrammarText
             val repl = chip.commitWord
             if (orig.isNotEmpty() && repl.isNotEmpty()) {
-                val before = ic.getTextBeforeCursor(orig.length + 12, 0)?.toString().orEmpty()
-                val idx = before.lastIndexOf(orig)
-                if (idx >= 0) {
-                    val delLen = before.length - idx
+                val before = ic.getTextBeforeCursor(orig.length + 24, 0)?.toString().orEmpty()
+                val edit = GrammarAndAutocorrectProcessor.applyGrammarReplacement(before, orig, repl)
+                if (edit != null) {
+                    val (delLen, newText) = edit
                     ic.beginBatchEdit()
+                    if (composing.isNotEmpty()) {
+                        ic.finishComposingText()
+                        composing = ""
+                        composingStart = -1
+                    }
                     icDeleteBefore(ic, delLen)
-                    icCommit(ic, repl)
+                    icCommit(ic, newText)
                     ic.endBatchEdit()
+                    lastCommittedWord = repl.substringAfterLast(' ')
                     HapticsEngine.keyPress(this, inputView, settings, false)
                     schedulePredictions()
-                    return
                 }
             }
+            // Never fall through to normal chip commit — avoids appending a duplicate word if context changed
+            return
         }
         if (chip.isCalculation) {
             val result = editorCalculation()
@@ -3279,6 +3414,7 @@ class ComposeKeyboardService : InputMethodService(),
             replaceTapWord(ic, tw, chip)
             return
         }
+        var nextUndo: UndoAutoCorrectState? = null
         val u = undo
         if (chip.isUndo && u != null) {
             ic.beginBatchEdit()
@@ -3290,19 +3426,31 @@ class ComposeKeyboardService : InputMethodService(),
             lastCommittedWord = u.originalWord
             kb.showActionToast(ActionFeedback.MSG_UNDONE)
         } else {
+            val typedBefore = composing
+            val startOffset = composingStart.takeIf { it >= 0 } ?: selectionStart()
             var word = chip.commitWord
             // "keep as is" — don't correct this word any more
-            if (chip.isKeepExact && composing.isNotEmpty() && word == composing) WordPredictorEngine.rejectCorrection(kb.language, word)
-            if (composing.isEmpty() && kb.shift != ShiftState.OFF) word = word.replaceFirstChar { it.uppercase() }
+            if (chip.isKeepExact && typedBefore.isNotEmpty() && word == typedBefore) WordPredictorEngine.rejectCorrection(kb.language, word)
+            if (typedBefore.isEmpty() && kb.shift != ShiftState.OFF) word = word.replaceFirstChar { it.uppercase() }
             // the cursor sits right against the word (it was moved) — the next word must not stick to it
-            val glue = composing.isEmpty() && ic.getTextBeforeCursor(1, 0)?.lastOrNull()?.let { isWordLetter(it) || it.isDigit() } == true
-            icCommit(ic, (if (glue) " " else "") + "$word ")
+            val glue = typedBefore.isEmpty() && ic.getTextBeforeCursor(1, 0)?.lastOrNull()?.let { isWordLetter(it) || it.isDigit() } == true
+            val committed = (if (glue) " " else "") + "$word "
+            icCommit(ic, committed)
+            if (typedBefore.isNotEmpty() && !chip.isKeepExact && word != typedBefore) {
+                nextUndo = UndoAutoCorrectState(
+                    originalWord = typedBefore,
+                    committedText = committed,
+                    fieldId = inputFieldId,
+                    startOffset = startOffset,
+                    endOffset = if (startOffset >= 0) startOffset + committed.length else -1
+                )
+            }
             charBeforeAutoSpace = word.lastOrNull()
             // a chosen suggestion is a stronger signal than a merely typed word
             learn(lastCommittedWord, word, if (chip.isKeepExact) WordPredictorEngine.LEARNED_TYPO else 2)
             lastCommittedWord = word
         }
-        undo = null
+        undo = nextUndo
         autoSpace = true
         lastActionWasSpace = false
         if (kb.shift == ShiftState.SINGLE) kb.shift = ShiftState.OFF
@@ -4141,13 +4289,43 @@ class ComposeKeyboardService : InputMethodService(),
         dataPrefs().edit().putString("pinned_clips", arr.toString()).apply()
     }
 
+    override fun openSuggestionAction(chip: SuggestionChipModel) {
+        if (chip.isEmpty || chip.isUndo || chip.isGrammar || chip.isCalculation) return
+        val word = chip.commitWord.trim()
+        if (word.isEmpty() || word == RESTORE_DELETED) return
+        HapticsEngine.tick(this, inputView, settings)
+        val alreadySaved = WordPredictorEngine.isSavedInMyWords(this, kb.language, word)
+        val canSave = !alreadySaved && word.length >= 2 && word.none { it.isWhitespace() }
+        val canDelete = !chip.isSaveWord
+        kb.pendingSuggestionAction = SuggestionActionPrompt(
+            word = word,
+            canSave = canSave,
+            canDelete = canDelete
+        )
+    }
+
     override fun forgetSuggestion(word: String) {
+        kb.pendingSuggestionAction = null
         if (word.isBlank()) return
         HapticsEngine.tick(this, inputView, settings)
-        WordPredictorEngine.forget(kb.language, word)
+        WordPredictorEngine.hideSuggestion(this, kb.language, word)
         if (Cjk.isCjk(kb.language.composer)) CjkUser.forget(kb.language, word)
-        Toast.makeText(this, tr("“{0}” removed from learned words", word), Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, tr("“{0}” removed from suggestions", word), Toast.LENGTH_SHORT).show()
         schedulePredictions()
+    }
+
+    override fun saveSuggestionWord(word: String) {
+        kb.pendingSuggestionAction = null
+        val clean = word.trim()
+        if (clean.length < 2) return
+        HapticsEngine.tick(this, inputView, settings)
+        WordPredictorEngine.saveUserWord(this, kb.language, clean)
+        Toast.makeText(this, tr("“{0}” saved to dictionary", clean), Toast.LENGTH_SHORT).show()
+        schedulePredictions()
+    }
+
+    override fun dismissSuggestionAction() {
+        kb.pendingSuggestionAction = null
     }
 
     override fun runScriptButton(pluginId: String, id: String) {

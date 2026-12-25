@@ -159,7 +159,110 @@ import kotlin.math.sqrt
 /** Куда попал палец: смещение от центра нажатой клавиши в долях её ширины и высоты (-0.5…0.5). */
 data class KeyTouch(val dx: Float, val dy: Float)
 
-data class UndoAutoCorrectState(val originalWord: String, val committedText: String)
+data class UndoAutoCorrectState(
+    val originalWord: String,
+    val committedText: String,
+    val fieldId: Int = 0,
+    val startOffset: Int = -1,
+    val endOffset: Int = -1,
+    val sequence: Long = 0L
+)
+
+/**
+ * Deterministic undo-on-backspace state machine for autocorrect, shortcut/saved-word expansion,
+ * and suggestion-chip replacements. Survives spurious/delayed onUpdateSelection callbacks while
+ * the cursor remains immediately after the replacement, and suppresses immediate re-autocorrect
+ * on the restored raw token until the user types further or moves away.
+ */
+internal class UndoRevertTracker {
+    private var seq: Long = 0L
+
+    @Volatile
+    var pending: UndoAutoCorrectState? = null
+        private set
+
+    @Volatile
+    var suppressedToken: String? = null
+        private set
+
+    fun record(
+        originalWord: String,
+        committedText: String,
+        fieldId: Int,
+        startOffset: Int,
+        endOffset: Int
+    ): UndoAutoCorrectState {
+        val state = UndoAutoCorrectState(
+            originalWord = originalWord,
+            committedText = committedText,
+            fieldId = fieldId,
+            startOffset = startOffset,
+            endOffset = endOffset,
+            sequence = ++seq
+        )
+        pending = state
+        suppressedToken = null
+        return state
+    }
+
+    fun isSuppressed(token: String): Boolean =
+        token.isNotEmpty() && suppressedToken == token
+
+    fun clearSuppressed() {
+        suppressedToken = null
+    }
+
+    fun clearPending() {
+        pending = null
+    }
+
+    fun clearAll() {
+        pending = null
+        suppressedToken = null
+    }
+
+    fun isStillAtReplacement(
+        fieldId: Int,
+        selStart: Int,
+        selEnd: Int,
+        textBeforeCursor: String?
+    ): Boolean {
+        val u = pending ?: return false
+        if (u.fieldId != 0 && fieldId != 0 && u.fieldId != fieldId) return false
+        if (selStart >= 0 && selEnd >= 0 && selStart != selEnd) return false
+        if (u.endOffset >= 0 && selStart >= 0 && selStart == u.endOffset) {
+            if (textBeforeCursor == null || textBeforeCursor.endsWith(u.committedText)) return true
+        }
+        if (textBeforeCursor != null && textBeforeCursor.endsWith(u.committedText)) {
+            if (selStart >= 0) {
+                pending = u.copy(
+                    startOffset = (selStart - u.committedText.length).coerceAtLeast(0),
+                    endOffset = selStart
+                )
+            }
+            return true
+        }
+        return false
+    }
+
+    fun consumeForBackspace(
+        fieldId: Int,
+        selStart: Int,
+        selEnd: Int,
+        textBeforeCursor: String?
+    ): UndoAutoCorrectState? {
+        val u = pending ?: return null
+        pending = null
+        if (u.fieldId != 0 && fieldId != 0 && u.fieldId != fieldId) return null
+        if (selStart >= 0 && selEnd >= 0 && selStart != selEnd) return null
+        val textMatches = textBeforeCursor == null || textBeforeCursor.endsWith(u.committedText)
+        val rangeMatches = u.endOffset < 0 || selStart < 0 || selStart == u.endOffset
+        if (!textMatches) return null
+        if (!rangeMatches && textBeforeCursor == null) return null
+        suppressedToken = u.originalWord
+        return u
+    }
+}
 
 @Immutable
 data class SuggestionChipModel(
@@ -170,9 +273,10 @@ data class SuggestionChipModel(
     val isUndo: Boolean = false,
     val isCalculation: Boolean = false,
     val isGrammar: Boolean = false,
+    val isSaveWord: Boolean = false,
     val originalGrammarText: String = ""
 ) {
-    val isEmpty: Boolean get() = commitWord.isEmpty() && !isUndo && !isGrammar
+    val isEmpty: Boolean get() = commitWord.isEmpty() && !isUndo && !isGrammar && !isSaveWord
 
     companion object {
         val EMPTY = SuggestionChipModel("", "")
@@ -199,11 +303,14 @@ object WordPredictorEngine {
     private const val KEY_WORDS = "user_words"
     private const val KEY_BIGRAMS = "user_bigrams"
     private const val KEY_TRIGRAMS = "user_trigrams"
+    private const val KEY_BLOCKED_WORDS = "blocked_words"
 
     /** "ru:слово" → сколько раз набрано (см. LEARNED). */
     private val userWords = ConcurrentHashMap<String, Int>()
     private val userBigrams = ConcurrentHashMap<String, Int>()
     private val userTrigrams = ConcurrentHashMap<String, Int>()
+    /** Words removed/hidden from suggestions by long-pressing in the suggestion bar ("en:word"). */
+    private val blockedWords = ConcurrentHashMap.newKeySet<String>()
     private val dicts = ConcurrentHashMap<String, LangDict>()
     private val loading = ConcurrentHashMap.newKeySet<String>()
     /** Словарь изменили, пока он грузился: после загрузки прочитать заново, иначе правка «Моего словаря» теряется. */
@@ -742,6 +849,7 @@ object WordPredictorEngine {
                 parseInto(wordsRaw, userWords)
                 parseInto(bigramsRaw, userBigrams)
                 parseInto(data.getString(KEY_TRIGRAMS, null), userTrigrams)
+                readStringListRaw(data, KEY_BLOCKED_WORDS).forEach { blockedWords.add(it) }
                 myShortcuts = readMyShortcuts(app)
                 // привычки меняются: раз в 30 дней счётчики вдвое меньше, старое уступает недавнему
                 val day = System.currentTimeMillis() / 86_400_000L
@@ -1604,12 +1712,89 @@ object WordPredictorEngine {
 
     /** Забыть слово (долгое нажатие на подсказку). */
     fun forget(lang: KeyboardLanguage, word: String) {
-        val w = word.trim().lowercase()
+        val w = normalizeApostrophe(word.trim().lowercase())
+        if (w.isEmpty()) return
         userWords.remove(uKey(lang, w))
         val suffix = "|$w"
         userBigrams.keys.filter { it.startsWith("${lang.id}:") && it.endsWith(suffix) }.forEach { userBigrams.remove(it) }
         userTrigrams.keys.filter { it.startsWith("${lang.id}:") && it.endsWith(suffix) }.forEach { userTrigrams.remove(it) }
         scheduleSave(500L)
+    }
+
+    fun isBlocked(lang: KeyboardLanguage, word: String): Boolean {
+        val w = normalizeApostrophe(word.trim().lowercase())
+        return w.isNotEmpty() && uKey(lang, w) in blockedWords
+    }
+
+    private fun persistBlockedWords(context: Context?) {
+        val app = (context ?: appContext)?.applicationContext ?: return
+        app.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_BLOCKED_WORDS, JSONArray(blockedWords.toList()).toString())
+            .apply()
+    }
+
+    /**
+     * Permanently removes a word from learned words, My dictionary (if present), and blocks it
+     * from reappearing in suggestions (including built-in dictionary defaults).
+     */
+    fun hideSuggestion(context: Context, lang: KeyboardLanguage, word: String) {
+        val clean = word.trim()
+        if (clean.isEmpty()) return
+        val app = context.applicationContext
+        appContext = appContext ?: app
+        val norm = normalizeApostrophe(clean.lowercase())
+        forget(lang, clean)
+        // Remove from My dictionary if present (case-insensitive match on saved entries)
+        val code = lang.dict ?: lang.id
+        val all = readMyWords(app).toMutableMap()
+        val existing = all[code]
+        if (existing != null) {
+            val matched = existing.filter { normalizeApostrophe(it.lowercase()) == norm }
+            if (matched.isNotEmpty()) {
+                all[code] = existing.filterNot { normalizeApostrophe(it.lowercase()) == norm }
+                writeMyWords(app, all)
+                if (code == "en") {
+                    updateRemovedSet(
+                        app.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE),
+                        KEY_REMOVED_DEFAULT_WORDS,
+                        add = matched
+                    )
+                }
+                invalidate(code, sameFiles = true)
+            }
+        }
+        blockedWords.add(uKey(lang, norm))
+        persistBlockedWords(app)
+    }
+
+    fun isSavedInMyWords(context: Context, lang: KeyboardLanguage, word: String): Boolean {
+        val norm = normalizeApostrophe(word.trim().lowercase())
+        if (norm.isEmpty()) return false
+        val code = lang.dict ?: lang.id
+        if (dicts[code]?.mine?.containsKey(norm) == true) return true
+        val saved = readMyWords(context)[code].orEmpty()
+        return saved.any { normalizeApostrophe(it.lowercase()) == norm }
+    }
+
+    /**
+     * Saves a newly typed word to My dictionary (unblocking it if it was previously hidden)
+     * without touching existing saved words or custom font slots.
+     */
+    fun saveUserWord(context: Context, lang: KeyboardLanguage, word: String): Boolean {
+        val clean = word.trim()
+        if (clean.length < 2 || clean.any { it.isWhitespace() }) return false
+        val app = context.applicationContext
+        appContext = appContext ?: app
+        val norm = normalizeApostrophe(clean.lowercase())
+        if (blockedWords.remove(uKey(lang, norm))) {
+            persistBlockedWords(app)
+        }
+        rejectedUntil.remove(uKey(lang, clean.lowercase()))
+        rejectedUntil.remove(uKey(lang, norm))
+        val added = addMyWords(app, lang, clean)
+        learn(lang, "", clean, LEARNED)
+        return added > 0 || isSavedInMyWords(app, lang, clean)
     }
 
     fun flush() = scheduleSave(0L)
@@ -1618,7 +1803,9 @@ object WordPredictorEngine {
         userWords.clear()
         userBigrams.clear()
         userTrigrams.clear()
+        blockedWords.clear()
         glideCache.clear()
+        persistBlockedWords(appContext)
         scheduleSave(0L)
     }
 
@@ -1809,7 +1996,26 @@ object WordPredictorEngine {
     private val systemFalsePositives = ConcurrentHashMap<String, MutableSet<String>>()
 
     fun rejectCorrection(lang: KeyboardLanguage, word: String) {
-        rejectedUntil[uKey(lang, word.trim().lowercase())] = System.currentTimeMillis() + REJECT_MS
+        val lower = word.trim().lowercase()
+        val norm = normalizeApostrophe(lower)
+        val until = System.currentTimeMillis() + REJECT_MS
+        rejectedUntil[uKey(lang, lower)] = until
+        if (norm != lower) rejectedUntil[uKey(lang, norm)] = until
+    }
+
+    fun isCorrectionRejected(lang: KeyboardLanguage, word: String): Boolean {
+        val lower = word.trim().lowercase()
+        if (lower.isEmpty()) return false
+        val norm = normalizeApostrophe(lower)
+        return isRejected(uKey(lang, lower)) || (norm != lower && isRejected(uKey(lang, norm)))
+    }
+
+    fun clearRejection(lang: KeyboardLanguage, word: String) {
+        val lower = word.trim().lowercase()
+        if (lower.isEmpty()) return
+        val norm = normalizeApostrophe(lower)
+        rejectedUntil.remove(uKey(lang, lower))
+        if (norm != lower) rejectedUntil.remove(uKey(lang, norm))
     }
 
     private fun baseLetter(c: Char): Char {
@@ -2152,7 +2358,7 @@ object WordPredictorEngine {
         checkCancelled()
         for (i in idx) {
             val w = d.words[i]
-            if (abs(w.length - lower.length) > maxLenDiff || w == lower) continue
+            if (abs(w.length - lower.length) > maxLenDiff || w == lower || isBlocked(lang, w)) continue
             val cost = editCost(lang, lower, w, maxCost, touches)
             if (cost > maxCost) continue
             val score = cost + freqCost(i) + regionalBias(lang, w) - userBonus(lang, w) - contextBonus(lang, p, w)
@@ -2456,7 +2662,7 @@ object WordPredictorEngine {
             ?: typoFix(lang, normLower, clean.first().isUpperCase())
             ?: if (isKnown(normLower, lang)) rareWordFix(normLower, lang, strength, prev, t) ?: realWordFix(normLower, lang, strength, prev, t)
             else correctionLower(normLower, lang, strength, prev, t)
-        fix ?: return null
+        if (fix == null || isBlocked(lang, fix)) return null
         val styled = matchApostropheStyle(fix, clean)
         return applyCase(properCase(lang, styled), clean.first().isUpperCase(), clean.length > 1 && clean.all { it.isUpperCase() })
     }
@@ -2682,7 +2888,11 @@ object WordPredictorEngine {
         }
         if (prev.isNotEmpty()) for (e in scored.entries) e.setValue(e.value - Typo.ctxCompletion * contextBonus(lang, prev, e.key))
         for (e in scored.entries) e.setValue(e.value + regionalBias(lang, e.key))
-        return scored.entries.sortedBy { it.value }.take(limit).map { properCase(lang, it.key) }
+        return scored.entries
+            .filter { !isBlocked(lang, it.key) }
+            .sortedBy { it.value }
+            .take(limit)
+            .map { properCase(lang, it.key) }
     }
 
     fun predict(
@@ -2766,16 +2976,18 @@ object WordPredictorEngine {
         }
         val comps = merged.map { applyCase(matchApostropheStyle(it, clean), cap, allCaps) }.filter { it != clean && it != fix }
 
+        val canOfferSave = !known && clean.length >= 2 && clean.any { it.isLetter() }
+        val keepLabel = if (canOfferSave) "+ $clean" else "«$clean»"
         val chips = when {
             fix != null -> listOf(
-                SuggestionChipModel("«$clean»", clean, isKeepExact = true),
+                SuggestionChipModel(keepLabel, clean, isKeepExact = true, isSaveWord = canOfferSave),
                 SuggestionChipModel(fix, fix, isPrimary = true),
                 (sysAlt.firstOrNull() ?: comps.firstOrNull() ?: alternativeTo(fix, lower, lang, previous, touches, cap, allCaps))
                     ?.let { SuggestionChipModel(it, it) } ?: SuggestionChipModel.EMPTY
             )
             sysAlt.isNotEmpty() -> listOf(
                 SuggestionChipModel(sysAlt[0], sysAlt[0]),
-                SuggestionChipModel(clean, clean, isPrimary = true, isKeepExact = true),
+                SuggestionChipModel(if (canOfferSave) "+ $clean" else clean, clean, isPrimary = true, isKeepExact = true, isSaveWord = canOfferSave),
                 (sysAlt.getOrNull(1) ?: comps.firstOrNull())?.let { SuggestionChipModel(it, it) } ?: SuggestionChipModel.EMPTY
             )
             known -> {
@@ -2788,7 +3000,7 @@ object WordPredictorEngine {
                 )
             }
             comps.isNotEmpty() -> listOf(
-                SuggestionChipModel("«$clean»", clean, isKeepExact = true),
+                SuggestionChipModel(keepLabel, clean, isKeepExact = true, isSaveWord = canOfferSave),
                 SuggestionChipModel(comps[0], comps[0], isPrimary = true),
                 comps.getOrNull(1)?.let { SuggestionChipModel(it, it) } ?: SuggestionChipModel.EMPTY
             )
@@ -2797,7 +3009,7 @@ object WordPredictorEngine {
                 val near = if (clean.length >= 3) nearWords(lower, lang, 9f, 2, previous, touches?.takeIf { it.size == clean.length }).map { applyCase(it.word, cap, allCaps) } else emptyList()
                 listOf(
                     near.getOrNull(0)?.let { SuggestionChipModel(it, it) } ?: SuggestionChipModel.EMPTY,
-                    SuggestionChipModel(clean, clean, isPrimary = true, isKeepExact = true),
+                    SuggestionChipModel(if (canOfferSave) "+ $clean" else clean, clean, isPrimary = true, isKeepExact = true, isSaveWord = canOfferSave),
                     near.getOrNull(1)?.let { SuggestionChipModel(it, it) } ?: SuggestionChipModel.EMPTY
                 )
             }
@@ -2840,7 +3052,7 @@ object WordPredictorEngine {
             val scored = LinkedHashMap<String, Float>()
             fun addScore(raw: String, pts: Float) {
                 val w = raw.lowercase()
-                if (w.isBlank() || w == prev) return
+                if (w.isBlank() || w == prev || isBlocked(lang, w)) return
                 scored[w] = (scored[w] ?: 0f) + pts
             }
             // личные тройки пользователя: самые точные персональные фразы
@@ -2912,7 +3124,7 @@ object WordPredictorEngine {
         // остальное — самые частые слова языка, чтобы строка подсказок не стояла пустой («…»)
         if (set.size < 3) {
             val starters = if (prev.isEmpty()) SENTENCE_STARTERS[lang.id].orEmpty() else emptyList()
-            for (w in starters) if (set.size < 3) set.add(w)
+            for (w in starters) if (set.size < 3 && !isBlocked(lang, w)) set.add(w)
             val top = d?.words
             if (top != null) {
                 // свои слова пользователя — не «самые частые слова языка» (если словарь не целиком из них)
@@ -2920,7 +3132,7 @@ object WordPredictorEngine {
                 var i = 0
                 while (set.size < 3 && i < min(top.size, 60)) {
                     val w = top[i++]
-                    if (w != prev && w.isNotBlank() && w.all { it.isLetter() } && !(skipMine && d.mine.containsKey(w))) set.add(w)
+                    if (w != prev && w.isNotBlank() && w.all { it.isLetter() } && !(skipMine && d.mine.containsKey(w)) && !isBlocked(lang, w)) set.add(w)
                 }
             }
         }

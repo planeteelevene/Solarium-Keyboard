@@ -102,15 +102,21 @@ object GrammarAndAutocorrectProcessor {
         val words = trimmed.split(Regex("\\s+"))
         if (words.isEmpty()) return null
 
-        val lastWord = words.last().trim().trimEnd('.', ',', '!', '?')
-        val prevWord = if (words.size >= 2) words[words.size - 2].trim().trimEnd('.', ',', '!', '?').lowercase() else ""
+        val lastToken = words.last().trim()
+        val lastWord = lastToken.trimEnd('.', ',', '!', '?')
+        val lastPunct = lastToken.substring(lastWord.length)
+        val prevToken = if (words.size >= 2) words[words.size - 2].trim() else ""
+        val prevWordRaw = prevToken.trimEnd('.', ',', '!', '?')
+        val prevWord = prevWordRaw.lowercase()
         val lastLower = lastWord.lowercase()
 
-        // 1. Repeated word check (e.g. "the the")
-        if (words.size >= 2 && lastLower == prevWord && lastLower.length >= 2 && lastLower.all { it.isLetter() }) {
+        // 1. Repeated word check (e.g. "the the", "Word word", "word word.") — skip across sentence boundaries ("done. Done")
+        val prevEndsSentence = prevToken.endsWith(".") || prevToken.endsWith("!") || prevToken.endsWith("?")
+        if (words.size >= 2 && !prevEndsSentence && lastLower == prevWord && lastLower.length >= 2 && lastLower.all { it.isLetter() }) {
+            val kept = prevWordRaw + lastPunct
             return GrammarPill(
-                originalText = "$prevWord $lastWord",
-                replacementText = lastWord,
+                originalText = "$prevWordRaw $lastToken",
+                replacementText = kept,
                 label = "Remove duplicate '$lastWord'",
                 reason = "Repeated word"
             )
@@ -155,5 +161,28 @@ object GrammarAndAutocorrectProcessor {
         }
 
         return null
+    }
+
+    /**
+     * Computes the exact (deleteCount, replacementText) to apply before the cursor for a GrammarPill,
+     * preserving trailing whitespace and matching case-insensitively across arbitrary inter-word spaces.
+     * Returns null if the text before the cursor no longer ends with [originalText].
+     */
+    fun applyGrammarReplacement(
+        beforeCursor: String,
+        originalText: String,
+        replacementText: String
+    ): Pair<Int, String>? {
+        if (beforeCursor.isEmpty() || originalText.isBlank() || replacementText.isEmpty()) return null
+        val trailingWs = beforeCursor.takeLastWhile { it.isWhitespace() }
+        val core = beforeCursor.dropLast(trailingWs.length)
+        if (core.isEmpty()) return null
+        val tokens = originalText.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return null
+        val pattern = tokens.joinToString("\\s+") { Regex.escape(it) } + "$"
+        val match = Regex(pattern, RegexOption.IGNORE_CASE).find(core) ?: return null
+        val delLen = beforeCursor.length - match.range.first
+        if (delLen <= 0) return null
+        return delLen to (replacementText + trailingWs)
     }
 }

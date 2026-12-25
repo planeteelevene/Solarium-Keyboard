@@ -306,7 +306,13 @@ internal fun HeaderBar(
                     HeaderMode.CALCULATION -> state.calculation?.let {
                         SuggestionStrip(listOf(SuggestionChipModel.EMPTY, it, SuggestionChipModel.EMPTY), actions, palette, font)
                     }
-                    HeaderMode.SUGGESTIONS -> SuggestionStrip(state.suggestions, actions, palette, font)
+                    HeaderMode.SUGGESTIONS -> SuggestionStrip(
+                        state.suggestions,
+                        actions,
+                        palette,
+                        font,
+                        pendingAction = state.pendingSuggestionAction
+                    )
                 }
             }
             if (settings.panelAnimations && mode != HeaderMode.INLINE) {
@@ -512,7 +518,17 @@ private fun CompactClipOffer(actions: KeyboardActions, palette: KeyPalette, size
 
 
 @Composable
-internal fun SuggestionStrip(chips: List<SuggestionChipModel>, actions: KeyboardActions, palette: KeyPalette, font: FontFamily) {
+internal fun SuggestionStrip(
+    chips: List<SuggestionChipModel>,
+    actions: KeyboardActions,
+    palette: KeyPalette,
+    font: FontFamily,
+    pendingAction: SuggestionActionPrompt? = null
+) {
+    if (pendingAction != null) {
+        SuggestionActionBar(pendingAction, actions, palette, font)
+        return
+    }
     val skin = LocalSkin.current
     if (skin?.plainChips == true) {
         val plainFg = skin.chips?.text ?: palette.onLetter
@@ -543,8 +559,8 @@ internal fun SuggestionStrip(chips: List<SuggestionChipModel>, actions: Keyboard
                         interactionSource = interaction,
                         indication = null,
                         enabled = !chip.isEmpty,
-                        // a long press — forget the learned word
-                        onLongClick = { actions.forgetSuggestion(chip.commitWord) }
+                        // Long press: open inline delete / save action bar
+                        onLongClick = { actions.openSuggestionAction(chip) }
                     ) { actions.pickSuggestion(chip) }
                     .padding(horizontal = 8.dp),
                 contentAlignment = Alignment.Center
@@ -557,6 +573,73 @@ internal fun SuggestionStrip(chips: List<SuggestionChipModel>, actions: Keyboard
                     weight = if (primary) FontWeight.ExtraBold else FontWeight.SemiBold
                 )
             }
+        }
+    }
+}
+
+/** Inline confirmation/action bar shown when long-pressing a suggestion chip (Save / Remove / Cancel). */
+@Composable
+private fun SuggestionActionBar(
+    prompt: SuggestionActionPrompt,
+    actions: KeyboardActions,
+    palette: KeyPalette,
+    font: FontFamily
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth().height(40.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (prompt.canSave) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(palette.accentSoft)
+                    .clickable { actions.saveSuggestionWord(prompt.word) }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                FitText(
+                    text = "+ ${tr("Save")} “${prompt.word}”",
+                    color = palette.onAccentSoft,
+                    font = font,
+                    maxSize = 14f,
+                    weight = FontWeight.Bold
+                )
+            }
+        }
+        if (prompt.canDelete) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(cs.errorContainer)
+                    .clickable { actions.forgetSuggestion(prompt.word) }
+                    .padding(horizontal = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                FitText(
+                    text = "${tr("Delete")} “${prompt.word}”",
+                    color = cs.onErrorContainer,
+                    font = font,
+                    maxSize = 14f,
+                    weight = FontWeight.Bold
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(palette.func)
+                .clickable { actions.dismissSuggestionAction() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Rounded.Close, tr("Cancel"), tint = palette.onFunc, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -1590,7 +1673,7 @@ internal fun PlainSuggestionStrip(chips: List<SuggestionChipModel>, actions: Key
                         interactionSource = interaction,
                         indication = null,
                         enabled = !chip.isEmpty,
-                        onLongClick = { actions.forgetSuggestion(chip.commitWord) }
+                        onLongClick = { actions.openSuggestionAction(chip) }
                     ) { actions.pickSuggestion(chip) }
                     .padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center

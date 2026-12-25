@@ -144,6 +144,13 @@ import kotlin.math.sqrt
 // ============================================================================
 
 @Stable
+@Immutable
+data class SuggestionActionPrompt(
+    val word: String,
+    val canSave: Boolean,
+    val canDelete: Boolean
+)
+
 class KeyboardState {
     var language by mutableStateOf(KeyboardLanguage.EN)
     var shift by mutableStateOf(ShiftState.OFF)
@@ -151,6 +158,8 @@ class KeyboardState {
     /** Поле числа или телефона: вместо букв — цифровая клавиатура. */
     var numberPad by mutableStateOf(false)
     var phoneField by mutableStateOf(false)
+    /** True on numeric, PIN, phone, or date/time input fields (suppresses key pop-up previews and suggestions). */
+    var numericField by mutableStateOf(false)
     private var activePanel by mutableStateOf(ActivePanel.KEYBOARD)
     var emojiRecents by mutableStateOf(emptyList<String>())
         private set
@@ -183,6 +192,7 @@ class KeyboardState {
     var rambler by mutableStateOf(false)
     var toolbarOpen by mutableStateOf(true)
     var suggestions by mutableStateOf(SuggestionChipModel.EMPTY_ROW)
+    var pendingSuggestionAction by mutableStateOf<SuggestionActionPrompt?>(null)
     /** Варианты китайского/японского ввода: показываются лентой вместо трёх подсказок. */
     var candidates by mutableStateOf<List<String>>(emptyList())
     var enterAction by mutableIntStateOf(EditorInfo.IME_ACTION_UNSPECIFIED)
@@ -370,8 +380,14 @@ interface KeyboardActions {
     fun runScriptButton(pluginId: String, id: String)
     fun removeClip(text: String)
     fun togglePinClip(text: String)
-    /** Долгое нажатие на подсказку: забыть выученное слово. */
+    /** Long-press on a suggestion chip: open inline delete/save action bar. */
+    fun openSuggestionAction(chip: SuggestionChipModel) {}
+    /** Confirm removing a word from learned/saved suggestions. */
     fun forgetSuggestion(word: String)
+    /** Save a newly typed or selected word into My dictionary. */
+    fun saveSuggestionWord(word: String) {}
+    /** Dismiss the inline suggestion action bar. */
+    fun dismissSuggestionAction() {}
     /** Выбор варианта иероглифов/каны из ленты. */
     fun pickCandidate(index: Int) {}
     /** Вставить запись буфера: текст или картинку. */
@@ -465,7 +481,10 @@ internal class SafeActions(private val a: KeyboardActions, private val onError: 
     override fun runScriptButton(pluginId: String, id: String) = guard { a.runScriptButton(pluginId, id) }
     override fun removeClip(text: String) = guard { a.removeClip(text) }
     override fun togglePinClip(text: String) = guard { a.togglePinClip(text) }
+    override fun openSuggestionAction(chip: SuggestionChipModel) = guard { a.openSuggestionAction(chip) }
     override fun forgetSuggestion(word: String) = guard { a.forgetSuggestion(word) }
+    override fun saveSuggestionWord(word: String) = guard { a.saveSuggestionWord(word) }
+    override fun dismissSuggestionAction() = guard { a.dismissSuggestionAction() }
     override fun pickCandidate(index: Int) = guard { a.pickCandidate(index) }
     override fun commitClip(entry: String) = guard { a.commitClip(entry) }
     override fun commitClipRaw(entry: String) = guard { a.commitClipRaw(entry) }

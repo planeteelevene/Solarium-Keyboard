@@ -673,7 +673,9 @@ internal fun KeyboardScreen(
         }
         GlideTrailLayer(glide, trailColor, settings.glideTrail)
         ScriptOverlayLayer()
-        PopupLayer(popup, palette, font, spec.decor(settings), settings.animPopup, settings.pressAnimSpeed, settings.popupStyle)
+        if (!state.numberPad && !state.numericField) {
+            PopupLayer(popup, palette, font, spec.decor(settings), settings.animPopup, settings.pressAnimSpeed, settings.popupStyle)
+        }
         ScriptFrameTicker()
         ModFxTicker()
     }
@@ -1194,7 +1196,8 @@ internal fun KeyGrid(
                         editorEnter = state.panel == ActivePanel.KEYBOARD,
                         liveUpper = { state.shift != ShiftState.OFF && state.symbolsPage == 0 },
                         gapX = hSpace,
-                        gapY = settings.rowSpacingDp.dp
+                        gapY = settings.rowSpacingDp.dp,
+                        suppressPopup = state.numberPad || state.numericField
                     )
                 }
             }

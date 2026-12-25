@@ -296,7 +296,9 @@ internal fun KeyView(
     liveUpper: () -> Boolean = { upper },
     /** Промежутки между клавишами (по горизонтали и между рядами): касание в половине промежутка — тоже эта клавиша. */
     gapX: Dp = 0.dp,
-    gapY: Dp = 0.dp
+    gapY: Dp = 0.dp,
+    /** Suppress floating key pop-up previews (used strictly on numeric / PIN / phone keypads). */
+    suppressPopup: Boolean = false
 ) {
     val pluginState = PluginRepository.active
     // с рядом цифр цифра под буквой верхнего ряда лишняя — она и так на виду
@@ -470,6 +472,7 @@ internal fun KeyView(
     val cOutput by rememberUpdatedState(output)
     val cVariants by rememberUpdatedState(variants)
     val cSettings by rememberUpdatedState(settings)
+    val cSuppressPopup by rememberUpdatedState(suppressPopup)
     val cActions by rememberUpdatedState(actions)
     val cGlide by rememberUpdatedState(glideEnabled)
     val cLiveUpper by rememberUpdatedState(liveUpper)
@@ -893,7 +896,7 @@ internal fun KeyView(
                                         touchY = hit.touch.dy
                                     }
                                 }
-                                if (letterKey && cSettings.keyPreview && shownAnchor != null) {
+                                if (letterKey && cSettings.keyPreview && !cSuppressPopup && shownAnchor != null) {
                                     popup.show(PopupState(holder, shownAnchor.x, shownAnchor.y, shownLabel, if (shownLabel == lbl) vars else listOf(shownLabel), 0, false))
                                 }
                                 var rolled = false
@@ -1036,7 +1039,7 @@ internal fun KeyView(
                                         val grid = a?.let { an -> layer.coords?.let { popupGrid(vars.size, an.x, an.y, it.size.width.toFloat(), density) } }
                                         val def = if (grid == null || grid.rows == 1) vars.size / 2 else 0
                                         var sel = def
-                                        if (a != null) popup.show(PopupState(holder, a.x, a.y, lbl, vars, sel, true))
+                                        if (a != null && !cSuppressPopup) popup.show(PopupState(holder, a.x, a.y, lbl, vars, sel, true))
                                         act.keyTick()
                                         // выбор — по ячейке под пальцем: так достаются все варианты, даже когда ряд
                                         // упёрся в край экрана и стоит не над клавишей
