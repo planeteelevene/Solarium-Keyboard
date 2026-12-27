@@ -2310,6 +2310,7 @@ class ComposeKeyboardService : InputMethodService(),
         }
         glideWord = false
         if (composing.isNotEmpty()) {
+            GrammarAndAutocorrectProcessor.lastRevertState = null
             val comp = kb.language.composer
             if (comp != Composer.NONE && rawComposing.isNotEmpty() && composeRaw(comp, rawComposing) == composing) {
                 // erase the last key pressed: 한 → 하
@@ -2343,10 +2344,20 @@ class ComposeKeyboardService : InputMethodService(),
                 }.getOrNull()
                 val u = undoTracker.consumeForBackspace(inputFieldId, expSelStart, expSelEnd, beforeCursor)
                 if (u != null) {
+                    GrammarAndAutocorrectProcessor.lastRevertState = null
+                    tapWord = null
+                    deletedText = null
+                    val targetStart = when {
+                        u.startOffset >= 0 -> u.startOffset
+                        expSelStart >= u.committedText.length -> expSelStart - u.committedText.length
+                        else -> -1
+                    }
                     ic.beginBatchEdit()
                     icDeleteBefore(ic, u.committedText.length)
+                    composingStart = targetStart
                     icSetComposing(ic, u.originalWord)
                     ic.endBatchEdit()
+                    if (targetStart >= 0) expect(targetStart + u.originalWord.length) else expectUnknown()
                     autoSpace = false
                     lastActionWasSpace = false
                     tokenHasSymbol = false

@@ -578,6 +578,200 @@ internal fun ActionItem(
     }
 }
 
+/** Resolves a natural step increment for a slider's − / + buttons and manual input snapping. */
+internal fun resolveSliderStep(
+    range: ClosedFloatingPointRange<Float>,
+    format: (Float) -> String,
+    steps: Int = 0,
+    explicitStep: Float = 0f
+): Float {
+    if (explicitStep > 0f) return explicitStep
+    val span = (range.endInclusive - range.start).coerceAtLeast(0.0001f)
+    if (steps > 0) return span / (steps + 1)
+    val sampleEnd = format(range.endInclusive)
+    val sampleStart = format(range.start)
+    val isPercent = sampleStart.contains('%') || sampleEnd.contains('%')
+    return when {
+        isPercent && span <= 5f -> 0.05f
+        span <= 2.5f -> 0.05f
+        span <= 10f && (sampleStart.contains('.') || sampleEnd.contains('.')) -> 0.5f
+        span >= 500f -> 25f
+        span >= 200f -> 10f
+        else -> 1f
+    }
+}
+
+private fun snapSliderValue(v: Float, range: ClosedFloatingPointRange<Float>, step: Float): Float {
+    val clamped = v.coerceIn(range.start, range.endInclusive)
+    if (step <= 0f) return clamped
+    val snapped = range.start + kotlin.math.round((clamped - range.start) / step) * step
+    // Avoid floating-point drift (e.g. 1.0500001f)
+    return ((snapped * 10000f).roundToInt() / 10000f).coerceIn(range.start, range.endInclusive)
+}
+
+/**
+ * Soft, borderless stepper-and-value-pill control (− [value] +) matching Solarium Gallery.
+ * Tapping − / + adjusts by [step]; tapping the value pill opens a borderless manual input dialog.
+ */
+@Composable
+internal fun StepperValuePill(
+    title: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    format: (Float) -> String,
+    onValueChange: (Float) -> Unit,
+    steps: Int = 0,
+    explicitStep: Float = 0f,
+    displayOverride: String? = null,
+    pillContainerColor: Color = MaterialTheme.colorScheme.primaryContainer,
+    pillContentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
+    stepContainerColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
+    stepContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    allowManualInput: Boolean = true
+) {
+    val step = remember(range, steps, explicitStep) { resolveSliderStep(range, format, steps, explicitStep) }
+    var editing by remember { mutableStateOf(false) }
+    val clamped = value.coerceIn(range.start, range.endInclusive)
+    val canDec = clamped > range.start + 0.0001f
+    val canInc = clamped < range.endInclusive - 0.0001f
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(stepContainerColor.copy(alpha = if (canDec) 1f else 0.45f))
+                .clickable(enabled = canDec) {
+                    val next = snapSliderValue(clamped - step, range, step)
+                    onValueChange(next)
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Rounded.Remove,
+                contentDescription = tr("Decrease"),
+                tint = stepContentColor.copy(alpha = if (canDec) 1f else 0.4f),
+                modifier = Modifier.size(16.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(pillContainerColor)
+                .then(if (allowManualInput) Modifier.clickable { editing = true } else Modifier)
+                .padding(horizontal = 11.dp, vertical = 5.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                displayOverride ?: format(clamped),
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                color = pillContentColor,
+                maxLines = 1
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(stepContainerColor.copy(alpha = if (canInc) 1f else 0.45f))
+                .clickable(enabled = canInc) {
+                    val next = snapSliderValue(clamped + step, range, step)
+                    onValueChange(next)
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                Icons.Rounded.Add,
+                contentDescription = tr("Increase"),
+                tint = stepContentColor.copy(alpha = if (canInc) 1f else 0.4f),
+                modifier = Modifier.size(16.dp)
+            )
+        }
+    }
+
+    if (editing && allowManualInput) {
+        val sampleStart = format(range.start)
+        val sampleEnd = format(range.endInclusive)
+        val isPercent = (sampleStart.contains('%') || sampleEnd.contains('%')) && (range.endInclusive - range.start) <= 5f
+        val mult = if (isPercent) 100f else 1f
+        val unit = when {
+            sampleEnd.contains('%') -> "%"
+            sampleEnd.endsWith("dp") -> "dp"
+            sampleEnd.endsWith("ms") -> "ms"
+            sampleEnd.endsWith("°") -> "°"
+            else -> ""
+        }
+        val allowNeg = range.start < 0f
+        val allowDec = !isPercent && step < 1f
+        val initialText = if (allowDec) {
+            val scaled = clamped * mult
+            if (scaled == scaled.roundToInt().toFloat()) scaled.roundToInt().toString()
+            else "%.2f".format(java.util.Locale.US, scaled).trimEnd('0').trimEnd('.')
+        } else {
+            (clamped * mult).roundToInt().toString()
+        }
+        var text by remember(editing) { mutableStateOf(initialText) }
+        fun apply() {
+            val typed = text.replace(',', '.').toFloatOrNull() ?: return
+            val raw = (typed / mult).coerceIn(range.start, range.endInclusive)
+            val finalVal = if (steps > 0 || explicitStep > 0f) snapSliderValue(raw, range, step) else raw
+            onValueChange(finalVal)
+            editing = false
+        }
+        AlertDialog(
+            onDismissRequest = { editing = false },
+            title = { Text(tr(title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextField(
+                        value = text,
+                        onValueChange = { t ->
+                            val clean = buildString {
+                                var dotSeen = false
+                                for ((idx, ch) in t.withIndex()) {
+                                    when {
+                                        ch.isDigit() -> append(ch)
+                                        ch == '-' && allowNeg && idx == 0 -> append(ch)
+                                        (ch == '.' || ch == ',') && !dotSeen -> {
+                                            dotSeen = true
+                                            append('.')
+                                        }
+                                    }
+                                }
+                            }
+                            text = clean
+                        },
+                        singleLine = true,
+                        suffix = { if (unit.isNotEmpty()) Text(unit) },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = if (allowDec || allowNeg) KeyboardType.Decimal else KeyboardType.Number
+                        ),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        "${format(range.start)} – ${format(range.endInclusive)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = { Button(onClick = ::apply) { Text(tr("Save")) } },
+            dismissButton = { TextButton(onClick = { editing = false }) { Text(tr("Cancel")) } }
+        )
+    }
+}
+
 /** While the slider is dragged the value is local; it's written to the settings once on release. */
 @Composable
 internal fun SliderItem(
@@ -593,26 +787,26 @@ internal fun SliderItem(
     if (filterHidden(title)) return
     var local by remember(value) { mutableFloatStateOf(value) }
     var lastPreview by remember { mutableLongStateOf(0L) }
-    var editing by remember { mutableStateOf(false) }
     GroupItem(title = title) {
         Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 IconBadge(icon)
                 Text(tr(title), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
-                // the value is editable: tap the badge to type the exact number instead of catching the slider thumb
-                Box(
-                    Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer)
-                        .clickable { editing = true }.padding(horizontal = 12.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        format(local),
-                        style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                }
+                StepperValuePill(
+                    title = title,
+                    value = local,
+                    range = range,
+                    format = format,
+                    steps = steps,
+                    onValueChange = { v ->
+                        local = v
+                        onDrag?.invoke(v)
+                        onCommit(v)
+                    }
+                )
             }
             Slider(
-                value = local,
+                value = local.coerceIn(range.start, range.endInclusive),
                 onValueChange = { v ->
                     local = v
                     if (onDrag != null) {
@@ -626,49 +820,9 @@ internal fun SliderItem(
                 onValueChangeFinished = { onCommit(local) },
                 valueRange = range,
                 steps = steps,
-                modifier = Modifier.padding(start = 56.dp)
+                modifier = Modifier.padding(start = 52.dp)
             )
         }
-    }
-    if (editing) {
-        // percent sliders are shown ×100 ("85%" = 0.85): the input is in the same units as the badge
-        val percent = format(range.start).contains('%') || format(range.endInclusive).contains('%')
-        val mult = if (percent) 100f else 1f
-        val unit = when {
-            percent -> "%"
-            format(range.endInclusive).endsWith("dp") -> "dp"
-            else -> ""
-        }
-        var text by remember { mutableStateOf((local * mult).roundToInt().toString()) }
-        fun apply() {
-            val typed = text.replace(',', '.').toFloatOrNull() ?: return
-            val v = (typed / mult).coerceIn(range.start, range.endInclusive)
-            local = v
-            onDrag?.invoke(v)
-            onCommit(v)
-            editing = false
-        }
-        AlertDialog(
-            onDismissRequest = { editing = false },
-            title = { Text(tr(title)) },
-            text = {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { t ->
-                        val clean = t.filter { it.isDigit() || it == '.' || it == ',' }.replace(',', '.')
-                        val parts = clean.split('.')
-                        text = if (parts.size > 2) parts[0] + "." + parts.drop(1).joinToString("") else clean
-                    },
-                    singleLine = true,
-                    suffix = { if (unit.isNotEmpty()) Text(unit) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            },
-            confirmButton = { Button(onClick = ::apply) { Text(tr("Save")) } },
-            dismissButton = { TextButton(onClick = { editing = false }) { Text(tr("Cancel")) } }
-        )
     }
 }
 

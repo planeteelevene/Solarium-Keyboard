@@ -352,132 +352,187 @@ internal fun TranslatorBar(state: KeyboardState, actions: KeyboardActions, setti
         failed = r.isFailure
         state.translatorLoading = false
     }
-    if (pick) {
-        Column(Modifier.fillMaxWidth().panelSurface(palette).padding(horizontal = 8.dp, vertical = 6.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    tr("Translate to"), color = palette.onLetter, fontFamily = font, fontWeight = FontWeight.ExtraBold,
-                    fontSize = 14.sp, modifier = Modifier.weight(1f).padding(start = 6.dp)
-                )
-                Box(Modifier.size(36.dp).clip(CircleShape).clickable { pick = false }, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Close, null, tint = palette.muted, modifier = Modifier.size(20.dp))
-                }
-            }
-            val gridState = rememberLazyGridState()
-            LazyVerticalGrid(
-                columns = GridCells.Adaptive(108.dp),
-                state = gridState,
-                modifier = Modifier.fillMaxWidth().heightIn(max = if (settings.landscape) 120.dp else 230.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+    val headerH = (if (settings.landscape) settings.headerHeightDp - 8f else settings.headerHeightDp).dp
+    val btnSize = (headerH - 6.dp).coerceAtLeast(32.dp)
+    val allLangs = remember(groups) { (groups.first + groups.second + groups.third).distinctBy { it.code } }
+
+    Box(Modifier.fillMaxWidth().height(headerH), contentAlignment = Alignment.Center) {
+        if (pick) {
+            Row(
+                modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (groups.first.isNotEmpty()) {
-                    item(span = { GridItemSpan(maxLineSpan) }) { TranslateHeader(tr("Your languages"), palette, font) }
-                    gridItems(groups.first) { TranslatePill(it, target, palette, font) { code -> KeyboardPrefs.edit(context) { putString("translate_target", code) }; pick = false } }
+                Box(
+                    Modifier.size(btnSize).clip(CircleShape).background(palette.func).clickable { pick = false },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Close, tr("Close"), tint = palette.onFunc, modifier = Modifier.size(18.dp))
                 }
-                item(span = { GridItemSpan(maxLineSpan) }) { TranslateHeader(tr("English"), palette, font) }
-                gridItems(groups.second) { TranslatePill(it, target, palette, font) { code -> KeyboardPrefs.edit(context) { putString("translate_target", code) }; pick = false } }
-                item(span = { GridItemSpan(maxLineSpan) }) { TranslateHeader(tr("All languages"), palette, font) }
-                gridItems(groups.third) { TranslatePill(it, target, palette, font) { code -> KeyboardPrefs.edit(context) { putString("translate_target", code) }; pick = false } }
-            }
-        }
-        return
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth().panelSurface(palette).padding(6.dp),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Box(
-            Modifier.size(36.dp).clip(CircleShape).clickable {
-                actions.togglePanel(ActivePanel.KEYBOARD)
-            },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, tr("Back"), tint = palette.onLetter, modifier = Modifier.size(20.dp))
-        }
-        Box(
-            Modifier.clip(CircleShape).background(palette.func).clickable { pick = true }
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-        ) {
-            Text(tr("Auto") + " → $targetName", color = palette.onFunc, fontFamily = font, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, maxLines = 1)
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            // набранное: тап ставит курсор в любое слово — можно вернуться и исправить ранее набранное
-            val inputScroll = rememberScrollState()
-            var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
-            val cursor = state.translatorCursor.coerceIn(0, input.length)
-            LaunchedEffect(input, cursor, textLayout) {
-                val layout = textLayout ?: return@LaunchedEffect
-                if (inputScroll.maxValue <= 0) return@LaunchedEffect
-                if (cursor >= input.length) inputScroll.scrollTo(inputScroll.maxValue)
-                else {
-                    val r = layout.getCursorRect(cursor)
-                    val viewport = inputScroll.viewportSize
-                    when {
-                        r.top < inputScroll.value -> inputScroll.scrollTo(r.top.toInt())
-                        viewport > 0 && r.bottom > inputScroll.value + viewport ->
-                            inputScroll.scrollTo((r.bottom - viewport).toInt())
+                LazyRow(
+                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    itemsIndexed(allLangs) { _, lang ->
+                        val active = lang.code == target
+                        Box(
+                            Modifier
+                                .height(btnSize)
+                                .clip(CircleShape)
+                                .background(if (active) palette.accent else palette.func)
+                                .clickable {
+                                    KeyboardPrefs.edit(context) { putString("translate_target", lang.code) }
+                                    pick = false
+                                }
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                lang.name,
+                                color = if (active) palette.onAccent else palette.onFunc,
+                                fontFamily = font,
+                                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
-            Box(Modifier.fillMaxWidth().heightIn(max = 78.dp).verticalScroll(inputScroll)) {
-                val empty = input.isEmpty()
-                Text(
-                    if (empty) tr("Type — I'll translate") else input,
-                    color = if (empty) palette.muted else palette.onLetter,
-                    fontFamily = font, fontSize = 13.sp,
-                    modifier = Modifier.fillMaxWidth()
-                        .then(
-                            if (empty) Modifier else Modifier.pointerInput(input, textLayout) {
-                                detectTapGestures { offset ->
-                                    textLayout?.let { layout ->
-                                        actions.setTranslatorCursor(layout.getOffsetForPosition(offset))
-                                    }
-                                }
-                            }
-                        )
-                        .drawWithContent {
-                            drawContent()
-                            val layout = textLayout
-                            if (!empty && layout != null) {
-                                val r = layout.getCursorRect(cursor)
-                                drawRect(
-                                    color = palette.accent,
-                                    topLeft = Offset(r.left, r.top),
-                                    size = Size(1.5.dp.toPx(), r.height)
-                                )
-                            }
-                        },
-                    onTextLayout = { textLayout = it }
-                )
-            }
-            val result = when {
-                state.translatorLoading -> tr("Translating…")
-                failed -> tr("Couldn't translate — check your connection")
-                else -> state.translatorResult
-            }
-            if (result.isNotEmpty()) {
-                Box(Modifier.fillMaxWidth().heightIn(max = 150.dp).verticalScroll(rememberScrollState())) {
-                    Text(result, color = palette.accent, fontFamily = font, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                }
-            }
+            return@Box
         }
-        if (input.isNotEmpty()) {
+
+        Row(
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            // Back button (borderless tonal circle)
             Box(
-                Modifier.size(40.dp).clip(CircleShape).clickable {
-                    state.translatorInput = ""
-                    state.translatorCursor = 0
+                Modifier.size(btnSize).clip(CircleShape).background(palette.func).clickable {
+                    actions.togglePanel(ActivePanel.KEYBOARD)
                 },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Close, null, tint = palette.muted, modifier = Modifier.size(20.dp))
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, tr("Back"), tint = palette.onFunc, modifier = Modifier.size(18.dp))
             }
+            // Language selector pill side-by-side with inline input (borderless tonal pill)
             Box(
-                Modifier.size(44.dp).clip(CircleShape).background(palette.accent).clickable { actions.insertTranslation() },
+                Modifier
+                    .height(btnSize)
+                    .clip(CircleShape)
+                    .background(palette.func)
+                    .clickable { pick = true }
+                    .padding(horizontal = 11.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.AutoMirrored.Rounded.Send, null, tint = palette.onAccent, modifier = Modifier.size(20.dp))
+                Text(
+                    tr("Auto") + " → $targetName",
+                    color = palette.onFunc,
+                    fontFamily = font,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 12.sp,
+                    maxLines = 1
+                )
+            }
+            // Inline single-row translate input + live result preview (horizontal scroll keeps height strictly locked)
+            val inputScroll = rememberScrollState()
+            var textLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+            val cursor = state.translatorCursor.coerceIn(0, input.length)
+            val result = when {
+                state.translatorLoading -> tr("Translating…")
+                failed -> tr("No connection")
+                else -> state.translatorResult
+            }
+            LaunchedEffect(input, cursor, result, textLayout) {
+                if (inputScroll.maxValue <= 0) return@LaunchedEffect
+                if (cursor >= input.length) inputScroll.scrollTo(inputScroll.maxValue)
+                else textLayout?.let { layout ->
+                    val r = layout.getCursorRect(cursor)
+                    val viewport = inputScroll.viewportSize
+                    when {
+                        r.left < inputScroll.value -> inputScroll.scrollTo(r.left.toInt())
+                        viewport > 0 && r.right > inputScroll.value + viewport ->
+                            inputScroll.scrollTo((r.right - viewport).toInt())
+                    }
+                }
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(btnSize)
+                    .clip(CircleShape)
+                    .background(palette.letter.copy(alpha = 0.88f))
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(inputScroll),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val empty = input.isEmpty()
+                    Text(
+                        if (empty) tr("Type to translate…") else input,
+                        color = if (empty) palette.muted else palette.onLetter,
+                        fontFamily = font,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .then(
+                                if (empty) Modifier else Modifier.pointerInput(input, textLayout) {
+                                    detectTapGestures { offset ->
+                                        textLayout?.let { layout ->
+                                            actions.setTranslatorCursor(layout.getOffsetForPosition(offset))
+                                        }
+                                    }
+                                }
+                            )
+                            .drawWithContent {
+                                drawContent()
+                                val layout = textLayout
+                                if (!empty && layout != null) {
+                                    val r = layout.getCursorRect(cursor)
+                                    drawRect(
+                                        color = palette.accent,
+                                        topLeft = Offset(r.left, r.top),
+                                        size = Size(1.5.dp.toPx(), r.height)
+                                    )
+                                }
+                            },
+                        onTextLayout = { textLayout = it }
+                    )
+                    if (result.isNotEmpty()) {
+                        Text(
+                            "→ $result",
+                            color = palette.accent,
+                            fontFamily = font,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+            if (input.isNotEmpty()) {
+                Box(
+                    Modifier.size(btnSize).clip(CircleShape).background(palette.func).clickable {
+                        state.translatorInput = ""
+                        state.translatorCursor = 0
+                    },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Close, tr("Clear"), tint = palette.onFunc, modifier = Modifier.size(16.dp))
+                }
+                Box(
+                    Modifier.size(btnSize).clip(CircleShape).background(palette.accent).clickable { actions.insertTranslation() },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.Send, tr("Send"), tint = palette.onAccent, modifier = Modifier.size(16.dp))
+                }
             }
         }
     }
@@ -1987,17 +2042,42 @@ internal fun ScriptNode(n: UiNode, palette: KeyPalette, font: FontFamily, onClic
             )
         }
         is UiNode.Slider -> {
+            val range = n.min..maxOf(n.max, n.min + 0.001f)
+            val fmt: (Float) -> String = { x -> if (n.step >= 1f || (n.max - n.min) >= 20f) x.roundToInt().toString() else "%.2f".format(java.util.Locale.US, x) }
             var v by remember(n.value) { mutableFloatStateOf(n.value) }
             Column(Modifier.fillMaxWidth()) {
-                if (n.text.isNotEmpty()) {
-                    val shown = if (n.step >= 1f || (n.max - n.min) >= 20f) v.roundToInt().toString() else "%.2f".format(v)
-                    Text("${tr(n.text)}: $shown", color = palette.onLetter, fontFamily = font, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (n.text.isNotEmpty()) {
+                        Text(tr(n.text), Modifier.weight(1f), color = palette.onLetter, fontFamily = font, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                    StepperValuePill(
+                        title = n.text.ifEmpty { "Value" },
+                        value = v,
+                        range = range,
+                        format = fmt,
+                        explicitStep = n.step,
+                        pillContainerColor = palette.accentSoft,
+                        pillContentColor = palette.onAccentSoft,
+                        stepContainerColor = palette.func,
+                        stepContentColor = palette.onFunc,
+                        allowManualInput = false,
+                        onValueChange = { next ->
+                            v = next
+                            n.action?.let { onClick(it, next.toDouble()) }
+                        }
+                    )
                 }
                 Slider(
-                    value = v,
+                    value = v.coerceIn(range.start, range.endInclusive),
                     onValueChange = { x -> v = if (n.step > 0f) (kotlin.math.round((x - n.min) / n.step) * n.step + n.min).coerceIn(n.min, n.max) else x },
                     onValueChangeFinished = { n.action?.let { onClick(it, v.toDouble()) } },
-                    valueRange = n.min..n.max,
+                    valueRange = range,
                     colors = SliderDefaults.colors(thumbColor = palette.accent, activeTrackColor = palette.accent)
                 )
             }

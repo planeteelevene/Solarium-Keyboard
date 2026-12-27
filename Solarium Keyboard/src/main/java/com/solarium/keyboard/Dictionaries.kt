@@ -408,6 +408,8 @@ class LangDict(words: List<String>, rare: RareWords? = null, typos: Map<String, 
     @Volatile var names: Set<String> = emptySet()
     /** “My dictionary”: the lowercase word → as the user wrote it (“anna” → “Anna”). */
     @Volatile var mine: Map<String, String> = emptyMap()
+    /** Next-word bigrams extracted from multi-word entries in “My dictionary” (e.g. "muhammad-taha" → ["Ibrahim"]). */
+    @Volatile var phraseBigrams: Map<String, List<String>> = emptyMap()
     /** The most frequent words of the dictionary before “My dictionary” is merged in: an omission («dont») yields to them («its», «well»). */
     @Volatile var frequentBase: Set<String>? = null
     val words: Array<String> = words.toTypedArray()

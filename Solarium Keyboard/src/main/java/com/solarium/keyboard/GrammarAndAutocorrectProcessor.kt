@@ -122,6 +122,27 @@ object GrammarAndAutocorrectProcessor {
             )
         }
 
+        // 1b. Stray single space-bar-adjacent letter between two words (e.g. "do n you" -> "do you")
+        if (words.size >= 3 && prevToken.length == 1) {
+            val strayChar = prevToken[0].lowercaseChar()
+            if (strayChar in "bvnmxzc") {
+                val prev2Token = words[words.size - 3].trim()
+                val prev2Clean = prev2Token.trimEnd('.', ',', '!', '?')
+                val prev2EndsSentence = prev2Token.endsWith(".") || prev2Token.endsWith("!") || prev2Token.endsWith("?")
+                if (!prev2EndsSentence && prev2Clean.length >= 2 && lastWord.length >= 2 &&
+                    prev2Clean.all { it.isLetter() || it == '\'' || it == '’' } &&
+                    lastWord.all { it.isLetter() || it == '\'' || it == '’' }
+                ) {
+                    return GrammarPill(
+                        originalText = "$prev2Token $prevToken $lastToken",
+                        replacementText = "$prev2Token $lastToken",
+                        label = "$prev2Token $lastWord",
+                        reason = "Stray letter"
+                    )
+                }
+            }
+        }
+
         // 2. your vs you're
         val verbsOrAdjectives = setOf("welcome", "great", "going", "awesome", "right", "doing", "late", "smart", "cool", "here", "there")
         if (prevWord == "your" && lastLower in verbsOrAdjectives) {

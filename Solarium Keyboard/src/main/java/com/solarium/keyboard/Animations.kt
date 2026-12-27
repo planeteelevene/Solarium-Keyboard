@@ -417,10 +417,20 @@ private fun AnimEditorDialog(initial: PressAnim, settings: KeyboardSettings, onD
 @Composable
 private fun AnimSlider(title: String, value: Float, range: ClosedFloatingPointRange<Float>, format: (Float) -> String, onChange: (Float) -> Unit) {
     Column {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Text(tr(title), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-            Text(format(value), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+            StepperValuePill(
+                title = title,
+                value = value,
+                range = range,
+                format = format,
+                onValueChange = onChange
+            )
         }
-        Slider(value = value, onValueChange = onChange, valueRange = range)
+        Slider(value = value.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range)
     }
 }

@@ -216,13 +216,28 @@ private fun ModOptionRow(p: KeyboardPlugin, o: ModOption, value: Any?, rev: Int)
                 }
             }
             "slider" -> {
+                val range = o.min..maxOf(o.max, o.min + 0.001f)
+                val fmt: (Float) -> String = { x -> if (o.step >= 1f) x.roundToInt().toString() else "%.2f".format(java.util.Locale.US, x) }
                 var v by remember(rev, value) { mutableFloatStateOf((value as? Number)?.toFloat() ?: o.min) }
-                Text("${tr(o.title)}: " + if (o.step >= 1f) v.roundToInt().toString() else "%.2f".format(v), style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr(o.title), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    StepperValuePill(
+                        title = o.title,
+                        value = v,
+                        range = range,
+                        format = fmt,
+                        explicitStep = o.step,
+                        onValueChange = { next ->
+                            v = next
+                            set(next)
+                        }
+                    )
+                }
                 Slider(
-                    value = v.coerceIn(o.min, o.max),
+                    value = v.coerceIn(range.start, range.endInclusive),
                     onValueChange = { x -> v = if (o.step > 0f) (kotlin.math.round((x - o.min) / o.step) * o.step + o.min).coerceIn(o.min, o.max) else x },
                     onValueChangeFinished = { set(v) },
-                    valueRange = o.min..maxOf(o.max, o.min + 0.001f)
+                    valueRange = range
                 )
             }
             "preset" -> FilledTonalButton(

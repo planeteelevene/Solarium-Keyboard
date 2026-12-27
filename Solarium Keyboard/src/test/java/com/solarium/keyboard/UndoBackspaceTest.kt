@@ -125,5 +125,28 @@ class UndoBackspaceTest {
         assertEquals("I think the ", applyRemove("I think the the "))
         // Sentence boundary is NOT treated as a duplicate
         assertNull(GrammarAndAutocorrectProcessor.findGrammarPill("done. Done ", enabled = true))
+        // Stray space-bar-adjacent letter between two words: "do n you " -> "do you "
+        assertEquals("do you ", applyRemove("do n you "))
+        assertEquals("how are ", applyRemove("how b are "))
+        // Valid single-letter words ("a", "I") must NOT be stripped
+        assertNull(GrammarAndAutocorrectProcessor.findGrammarPill("have a nice ", enabled = true))
+    }
+
+    @Test
+    fun learnedHyphenatedNameAndNextWordPreserveExactCasing() {
+        WordPredictorEngine.learn(KeyboardLanguage.EN, "", "Muhammad-Taha", boost = 3)
+        WordPredictorEngine.learn(KeyboardLanguage.EN, "Muhammad-Taha", "Ibrahim", boost = 3)
+
+        val snap = WordPredictorEngine.predict(
+            word = "",
+            previous = "Muhammad-Taha",
+            undo = null,
+            lang = KeyboardLanguage.EN,
+            capitalizeNext = false
+        )
+        assertNotNull(snap)
+        val primary = snap!!.chips[1]
+        assertEquals("Ibrahim", primary.displayText)
+        assertEquals("Ibrahim", primary.commitWord)
     }
 }

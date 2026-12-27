@@ -304,11 +304,14 @@ object WordPredictorEngine {
     private const val KEY_BIGRAMS = "user_bigrams"
     private const val KEY_TRIGRAMS = "user_trigrams"
     private const val KEY_BLOCKED_WORDS = "blocked_words"
+    private const val KEY_WORD_CASE = "user_word_case"
 
     /** "ru:слово" → сколько раз набрано (см. LEARNED). */
     private val userWords = ConcurrentHashMap<String, Int>()
     private val userBigrams = ConcurrentHashMap<String, Int>()
     private val userTrigrams = ConcurrentHashMap<String, Int>()
+    /** Preferred exact casing for learned names and multi-part/hyphenated words ("en:ibrahim" -> "Ibrahim"). */
+    private val userWordCase = ConcurrentHashMap<String, String>()
     /** Words removed/hidden from suggestions by long-pressing in the suggestion bar ("en:word"). */
     private val blockedWords = ConcurrentHashMap.newKeySet<String>()
     private val dicts = ConcurrentHashMap<String, LangDict>()
@@ -850,6 +853,7 @@ object WordPredictorEngine {
                 parseInto(bigramsRaw, userBigrams)
                 parseInto(data.getString(KEY_TRIGRAMS, null), userTrigrams)
                 readStringListRaw(data, KEY_BLOCKED_WORDS).forEach { blockedWords.add(it) }
+                readStringMapRaw(data, KEY_WORD_CASE).forEach { (k, v) -> userWordCase[k] = v }
                 myShortcuts = readMyShortcuts(app)
                 // привычки меняются: раз в 30 дней счётчики вдвое меньше, старое уступает недавнему
                 val day = System.currentTimeMillis() / 86_400_000L
@@ -1019,15 +1023,36 @@ object WordPredictorEngine {
                 // вставали в начало списка, и последнее добавленное слово («hoon») предлагалось после каждого пробела
                 // и при наборе любого слова. Теперь они идут после частых слов языка (если словарь у языка есть)
                 val mineCase = HashMap<String, String>()
+                val phraseBi = LinkedHashMap<String, MutableList<String>>()
                 var frequentBase: Set<String>? = null
                 readMyWords(app)[code]?.takeIf { it.isNotEmpty() }?.let { mine ->
                     // в словаре всё в нижнем регистре, а как писать — помнит mineCase;
-                    // фразы с пробелами не добавляются в однословный словарь, чтобы не всплывать как префикс-подсказки
+                    // фразы с пробелами не добавляются в однословный словарь, но их слова и пары сохраняют точный регистр
                     val own = LinkedHashSet<String>()
                     for (m in mine) {
-                        if (m.any { it.isWhitespace() }) continue
-                        val lower = m.lowercase()
-                        if (own.add(lower)) mineCase[lower] = m
+                        val trimmed = m.trim()
+                        if (trimmed.isEmpty()) continue
+                        if (trimmed.any { it.isWhitespace() }) {
+                            val parts = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+                            for (tok in parts) {
+                                val tl = tok.lowercase()
+                                if (tok.any { it.isUpperCase() }) {
+                                    mineCase.putIfAbsent(tl, tok)
+                                }
+                                if (tok.length >= 2 && tok.all(::isWordChar)) own.add(tl)
+                            }
+                            for (pi in 0 until parts.size - 1) {
+                                val a = parts[pi].lowercase()
+                                val b = parts[pi + 1]
+                                val list = phraseBi.getOrPut(a) { ArrayList() }
+                                if (list.none { it.equals(b, ignoreCase = true) }) list += b
+                            }
+                            continue
+                        }
+                        val lower = trimmed.lowercase()
+                        own.add(lower)
+                        // Exact single-word entry always sets preferred casing
+                        mineCase[lower] = trimmed
                     }
                     if (own.isNotEmpty()) {
                         val base = words.filter { it.lowercase() !in own }
@@ -1043,6 +1068,7 @@ object WordPredictorEngine {
                 // сначала частые слова — подсказки работают сразу; редкие формы дочитываются следом
                 val dict = LangDict(main)
                 dict.mine = mineCase
+                dict.phraseBigrams = phraseBi
                 dict.frequentBase = frequentBase
                 if (staleWhileLoading.remove(code)) {
                     // «Мой словарь» поменяли, пока читали файлы: этот вариант уже устарел
@@ -1693,10 +1719,22 @@ object WordPredictorEngine {
     }
 
     fun learn(lang: KeyboardLanguage, previous: String, word: String, boost: Int = 1, previous2: String = "") {
-        val w = word.trim().lowercase()
+        val raw = word.trim()
+        val w = raw.lowercase()
         if (w.length < 2 || !w.all(::isWordChar)) return
         val k = uKey(lang, w)
         userWords[k] = (userWords[k] ?: 0) + boost
+        // Preserve exact stored casing for mid-sentence names (e.g. "Muhammad-Taha" -> "Ibrahim"),
+        // internal/hyphenated capitals ("Muhammad-Taha", "ChatGPT"), and non-common capitalised words.
+        val hasUpper = raw.any { it.isUpperCase() }
+        val isAllCaps = raw.length > 1 && raw.all { !it.isLetter() || it.isUpperCase() }
+        if (hasUpper && !isAllCaps) {
+            val hasInternalUpper = raw.drop(1).any { it.isUpperCase() }
+            val commonRank = dictFor(lang)?.rankOf(w) ?: -1
+            if (hasInternalUpper || previous.isNotBlank() || commonRank !in 0 until 2000) {
+                userWordCase[k] = raw
+            }
+        }
         val p = previous.trim().lowercase()
         if (p.isNotEmpty() && p.all(::isWordChar)) {
             val key = "${lang.id}:$p|$w"
@@ -1715,6 +1753,7 @@ object WordPredictorEngine {
         val w = normalizeApostrophe(word.trim().lowercase())
         if (w.isEmpty()) return
         userWords.remove(uKey(lang, w))
+        userWordCase.remove(uKey(lang, w))
         val suffix = "|$w"
         userBigrams.keys.filter { it.startsWith("${lang.id}:") && it.endsWith(suffix) }.forEach { userBigrams.remove(it) }
         userTrigrams.keys.filter { it.startsWith("${lang.id}:") && it.endsWith(suffix) }.forEach { userTrigrams.remove(it) }
@@ -1803,6 +1842,7 @@ object WordPredictorEngine {
         userWords.clear()
         userBigrams.clear()
         userTrigrams.clear()
+        userWordCase.clear()
         blockedWords.clear()
         glideCache.clear()
         persistBlockedWords(appContext)
@@ -1822,10 +1862,13 @@ object WordPredictorEngine {
                     userBigrams.entries.sortedByDescending { it.value }.take(6000).forEach { bj.put(it.key, it.value) }
                     val tj = JSONObject()
                     userTrigrams.entries.sortedByDescending { it.value }.take(4000).forEach { tj.put(it.key, it.value) }
+                    val cj = JSONObject()
+                    userWordCase.entries.take(4000).forEach { cj.put(it.key, it.value) }
                     app.getSharedPreferences(DATA_PREFS, Context.MODE_PRIVATE).edit()
                         .putString(KEY_WORDS, wj.toString())
                         .putString(KEY_BIGRAMS, bj.toString())
                         .putString(KEY_TRIGRAMS, tj.toString())
+                        .putString(KEY_WORD_CASE, cj.toString())
                         .apply()
                 }
                 // копия в папку пользователя: переживает переустановку (не чаще раза в несколько минут)
@@ -2323,6 +2366,26 @@ object WordPredictorEngine {
         if (cancelCheck.get()?.invoke() == true) throw Cancelled()
     }
 
+    /** Collapses runs of 2+ identical characters ("hellooo" -> "hello", "thhhhe" -> "the") for high-speed burst recovery. */
+    private fun collapseRepeats(s: String): String {
+        if (s.length < 3) return s
+        val sb = StringBuilder(s.length)
+        var prev = '\u0000'
+        for (c in s) {
+            if (c != prev) {
+                sb.append(c)
+                prev = c
+            }
+        }
+        return sb.toString()
+    }
+
+    /** Space-bar-adjacent bottom-row letters commonly hit as a stray character instead of Space ("donyou" -> "do you"). */
+    private fun isSpaceAdjacentKey(lang: KeyboardLanguage, c: Char): Boolean = when (lang.baseId) {
+        "ru" -> c in "итбьм"
+        else -> c in "bvnmc"
+    }
+
     /** Ближайшие слова словаря к набранному: score = цена ошибок + редкость − контекст (меньше — вероятнее). */
     private fun nearWords(
         lower: String,
@@ -2342,6 +2405,11 @@ object WordPredictorEngine {
         d.similar(lower, idx)
         val plain = lower.map(::baseLetter).joinToString("")
         if (plain != lower) d.similar(plain, idx)
+        // High-speed burst recovery: collapse doubled/tripled stray letters ("pleasse", "hellooo")
+        val collapsed = collapseRepeats(lower)
+        if (collapsed != lower && collapsed.length >= 2) {
+            d.similar(collapsed, idx)
+        }
         // две ошибки пальцем («скпзатб» → «сказать») индекс с одной удалённой буквой не находит:
         // ищем ещё от вариантов набранного, где одна буква заменена правдоподобной соседней
         if (lower.length >= 3) {
@@ -2363,6 +2431,19 @@ object WordPredictorEngine {
             if (cost > maxCost) continue
             val score = cost + freqCost(i) + regionalBias(lang, w) - userBonus(lang, w) - contextBonus(lang, p, w)
             best += Candidate(w, cost, score, i)
+        }
+        // Stronger fallback pass for high-speed or near-nonsense bursts: relax length/cost window using edit distance + proximity + context
+        if (best.isEmpty() && lower.length >= 4 && idx.isNotEmpty()) {
+            val fallbackLimit = maxCost * 1.35f + 2.0f
+            val fallbackLenDiff = maxLenDiff + 1
+            for (i in idx) {
+                val w = d.words[i]
+                if (abs(w.length - lower.length) > fallbackLenDiff || w == lower || isBlocked(lang, w)) continue
+                val cost = editCost(lang, lower, w, fallbackLimit, touches)
+                if (cost > fallbackLimit) continue
+                val score = cost + freqCost(i) + regionalBias(lang, w) - userBonus(lang, w) - contextBonus(lang, p, w)
+                best += Candidate(w, cost, score, i)
+            }
         }
         best.sortBy { it.score }
         return best.distinctBy { it.word }.take(limit)
@@ -2390,7 +2471,7 @@ object WordPredictorEngine {
 
     private val RU_SINGLE = setOf("в", "с", "и", "к", "у", "я", "а", "о")
 
-    /** Пропущенный пробел: «приветкак» → «привет как», «вкино» → «в кино». Возвращает пару и её цену. */
+    /** Пропущенный пробел: «приветкак» → «привет как», «вкино» → «в кино», «donyou» → «do you». Возвращает пару и её цену. */
     private fun splitWords(lower: String, lang: KeyboardLanguage, normal: Boolean): Pair<String, Float>? {
         if (lower.length < (if (normal) 5 else 6)) return null
         val d = dictFor(lang) ?: return null
@@ -2409,6 +2490,27 @@ object WordPredictorEngine {
             if (score < bestScore) {
                 bestScore = score
                 bestText = "$l $r"
+            }
+        }
+        // Stray space-bar-adjacent letter between two frequent words: "donyou" -> "do you", "howbare" -> "how are"
+        val strayMaxRank = if (normal) 4_000 else 1_500
+        if (lower.length >= 5) {
+            for (k in 1 until lower.length - 1) {
+                if (!isSpaceAdjacentKey(lang, lower[k])) continue
+                val l = lower.substring(0, k)
+                val r = lower.substring(k + 1)
+                if (l.length == 1 && !singleLetterWord(lang, l)) continue
+                if (r.length == 1 && !singleLetterWord(lang, r)) continue
+                val rl = d.rank[l]?.takeIf { it <= strayMaxRank } ?: continue
+                val rr = d.rank[r]?.takeIf { it <= strayMaxRank } ?: continue
+                val ctx = contextBonus(lang, l, r)
+                // Require either a real bigram/context signal or two very frequent words so normal words aren't split
+                if (ctx <= 0f && (rl > 800 || rr > 800)) continue
+                val score = Typo.split + 0.9f + freqCost(rl) + freqCost(rr) - ctx
+                if (score < bestScore) {
+                    bestScore = score
+                    bestText = "$l $r"
+                }
             }
         }
         val text = bestText ?: return null
@@ -2692,20 +2794,33 @@ object WordPredictorEngine {
     }
 
     private fun properCase(lang: KeyboardLanguage, w: String): String {
+        val lower = w.lowercase()
         // английское «i» всегда с заглавной — и само, и в сокращениях («im» → «I'm»)
-        if (lang.baseId == "en" && (w == "i" || w.startsWith("i'") || w.startsWith("i’"))) return w.replaceFirstChar { it.uppercase() }
-        val d = dictFor(lang) ?: return w
-        // слово из «Моего словаря» подсказывается так, как его записали («анна» → «Анна»)
-        d.mine[w]?.let { return it }
-        val norm = normalizeApostrophe(w)
-        d.mine[norm]?.let { return matchApostropheStyle(it, w) }
+        if (lang.baseId == "en" && (lower == "i" || lower.startsWith("i'") || lower.startsWith("i’"))) return w.replaceFirstChar { it.uppercase() }
+        val norm = normalizeApostrophe(lower)
+        val d = dictFor(lang)
+        // 1. Exact stored casing from My dictionary (e.g. "Muhammad-Taha", "Ibrahim", "ChatGPT")
+        d?.mine?.get(lower)?.let { return it }
+        d?.mine?.get(norm)?.let { return matchApostropheStyle(it, w) }
+        // 2. Learned exact user casing (e.g. names typed mid-sentence or hyphenated)
+        userWordCase[uKey(lang, lower)]?.let { return it }
+        userWordCase[uKey(lang, norm)]?.let { return matchApostropheStyle(it, w) }
+        // 3. Possessive stems ("muhammad-taha's" -> "Muhammad-Taha's", "ibrahim's" -> "Ibrahim's")
         if (norm.endsWith("'s") && norm.length > 3) {
             val stem = norm.dropLast(2)
             val suffix = w.takeLast(2)
-            d.mine[stem]?.let { return it + suffix }
-            if (stem in d.names) return stem.replaceFirstChar { it.uppercase() } + suffix
+            val casedStem = properCase(lang, stem)
+            if (casedStem != stem) return casedStem + suffix
         }
-        return if (norm in d.names) w.replaceFirstChar { it.uppercase() } else w
+        // 4. Hyphenated multi-part words ("muhammad-taha" -> "Muhammad-Taha")
+        if ('-' in lower && lower.length > 2) {
+            val segs = lower.split('-')
+            val cased = segs.map { seg -> if (seg.isEmpty()) seg else properCase(lang, seg) }
+            val joined = cased.joinToString("-")
+            if (joined != lower) return joined
+        }
+        if (d != null && norm in d.names) return w.replaceFirstChar { it.uppercase() }
+        return w
     }
 
     /**
@@ -3006,7 +3121,7 @@ object WordPredictorEngine {
             )
             else -> {
                 // похожие слова — только как подсказки, без замены по пробелу
-                val near = if (clean.length >= 3) nearWords(lower, lang, 9f, 2, previous, touches?.takeIf { it.size == clean.length }).map { applyCase(it.word, cap, allCaps) } else emptyList()
+                val near = if (clean.length >= 3) nearWords(lower, lang, 9f, 2, previous, touches?.takeIf { it.size == clean.length }).map { applyCase(properCase(lang, it.word), cap, allCaps) } else emptyList()
                 listOf(
                     near.getOrNull(0)?.let { SuggestionChipModel(it, it) } ?: SuggestionChipModel.EMPTY,
                     SuggestionChipModel(if (canOfferSave) "+ $clean" else clean, clean, isPrimary = true, isKeepExact = true, isSaveWord = canOfferSave),
@@ -3067,6 +3182,10 @@ object WordPredictorEngine {
                         val pts = if (e.value >= 2) 15f + 2.5f * kotlin.math.ln(1f + e.value) else 5.5f
                         addScore(w, pts)
                     }
+            }
+            // Phrase bigrams from My dictionary (e.g. "Muhammad-Taha Ibrahim" -> "Muhammad-Taha" predicts "Ibrahim")
+            d?.phraseBigrams?.get(prev)?.forEachIndexed { idx, w ->
+                addScore(w, (16.0f - idx * 1.0f).coerceAtLeast(10.0f))
             }
             // личные связки пользователя: набранные >= 2 раз имеют высокий приоритет
             userBigrams.entries.asSequence()

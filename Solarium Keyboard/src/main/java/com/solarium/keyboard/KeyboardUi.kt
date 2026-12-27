@@ -615,12 +615,42 @@ internal fun KeyboardScreen(
             if (settings.editBar && !settings.landscape) {
                 EditBar(state, actions, settings, palette)
             }
-            if (state.emojiSearchActive && panel == ActivePanel.KEYBOARD) {
-                EmojiSearchBarInHeader(state, actions, palette, settings = settings)
-            } else if ((settings.showHeader || panel != ActivePanel.KEYBOARD || state.toolbarOpen) && panel != ActivePanel.TRANSLATE) {
-                HeaderBar(state, actions, settings, palette, font, spec)
+            val headerH = (if (settings.landscape) settings.headerHeightDp - 8f else settings.headerHeightDp).dp
+            val topSlotMode = when {
+                state.emojiSearchActive && panel == ActivePanel.KEYBOARD -> 1
+                panel == ActivePanel.TRANSLATE -> 2
+                settings.showHeader || panel != ActivePanel.KEYBOARD || state.toolbarOpen -> 3
+                else -> 0
             }
-            if (panel == ActivePanel.TRANSLATE) TranslatorBar(state, actions, settings, palette, font)
+            if (topSlotMode != 0) {
+                Box(Modifier.fillMaxWidth().height(headerH), contentAlignment = Alignment.Center) {
+                    if (settings.panelAnimations) {
+                        AnimatedContent(
+                            targetState = topSlotMode,
+                            transitionSpec = {
+                                val enterDur = (140 / settings.panelAnimSpeed).roundToInt().coerceAtLeast(40)
+                                val exitDur = (90 / settings.panelAnimSpeed).roundToInt().coerceAtLeast(30)
+                                val enter = fadeIn(tween(enterDur)) + slideInHorizontally(tween(enterDur)) { if (targetState == 2) it / 8 else -it / 8 }
+                                val exit = fadeOut(tween(exitDur)) + slideOutHorizontally(tween(exitDur)) { if (targetState == 2) -it / 8 else it / 8 }
+                                (enter togetherWith exit).using(SizeTransform(clip = false))
+                            },
+                            label = "topHeaderSwap"
+                        ) { mode ->
+                            when (mode) {
+                                1 -> EmojiSearchBarInHeader(state, actions, palette, settings = settings)
+                                2 -> TranslatorBar(state, actions, settings, palette, font)
+                                else -> HeaderBar(state, actions, settings, palette, font, spec)
+                            }
+                        }
+                    } else {
+                        when (topSlotMode) {
+                            1 -> EmojiSearchBarInHeader(state, actions, palette, settings = settings)
+                            2 -> TranslatorBar(state, actions, settings, palette, font)
+                            else -> HeaderBar(state, actions, settings, palette, font, spec)
+                        }
+                    }
+                }
+            }
             if (panel == ActivePanel.EMOJI_SEARCH) EmojiSearchBar(state, actions, settings, palette, font)
             if (panel == ActivePanel.GIF_SEARCH) GifSearchBar(state, actions, palette, font)
             if (panel == ActivePanel.AI_WRITE || panel == ActivePanel.AI_PROMPT) AiWriteBar(state, actions, palette, font)

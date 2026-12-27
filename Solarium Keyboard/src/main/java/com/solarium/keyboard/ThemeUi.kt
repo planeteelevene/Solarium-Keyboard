@@ -1251,8 +1251,18 @@ private fun EFill(path: List<String>, field: String, title: String) {
             }
             if (kind == "gradient") {
                 val angle = obj?.optDouble("angle", 90.0)?.toFloat() ?: 90f
-                Text(tr("Direction") + " · ${angle.roundToInt()}°", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
-                Slider(value = angle, onValueChange = { a -> write(kind, colors) { it.put("angle", a.roundToInt()) } }, valueRange = 0f..360f)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr("Direction"), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                    StepperValuePill(
+                        title = "Direction",
+                        value = angle,
+                        range = 0f..360f,
+                        format = { "${it.roundToInt()}°" },
+                        explicitStep = 15f,
+                        onValueChange = { a -> write(kind, colors) { it.put("angle", a.roundToInt()) } }
+                    )
+                }
+                Slider(value = angle.coerceIn(0f, 360f), onValueChange = { a -> write(kind, colors) { it.put("angle", a.roundToInt()) } }, valueRange = 0f..360f)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = obj?.optString("type") == "radial", onCheckedChange = { r -> write(kind, colors) { it.put("type", if (r) "radial" else "linear") } })
                     Text(tr("Centre out"))
@@ -1262,8 +1272,18 @@ private fun EFill(path: List<String>, field: String, title: String) {
                 val pk = obj?.optString("pattern") ?: "pixels"
                 ButtonGroup(listOf("pixels" to "Pixels", "planks" to "Planks", "dots" to "Dots"), pk) { k -> write(kind, colors) { it.put("pattern", k) } }
                 val cell = obj?.optDouble("cell", 3.0)?.toFloat() ?: 3f
-                Text(tr("Cell size") + " · ${cell.roundToInt()} dp", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
-                Slider(value = cell, onValueChange = { c -> write(kind, colors) { it.put("cell", c.roundToInt()) } }, valueRange = 1f..16f)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(tr("Cell size"), Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                    StepperValuePill(
+                        title = "Cell size",
+                        value = cell,
+                        range = 1f..16f,
+                        format = { "${it.roundToInt()} dp" },
+                        explicitStep = 1f,
+                        onValueChange = { c -> write(kind, colors) { it.put("cell", c.roundToInt()) } }
+                    )
+                }
+                Slider(value = cell.coerceIn(1f, 16f), onValueChange = { c -> write(kind, colors) { it.put("cell", c.roundToInt()) } }, valueRange = 1f..16f)
             }
         }
     }
@@ -1281,31 +1301,44 @@ private fun ESlider(path: List<String>, field: String, title: String, range: Clo
     val inh = (ThemeEditor.inherited(path, field) as? Number)?.toFloat()
     val shown = own ?: inh
     val cs = MaterialTheme.colorScheme
+    val fmt: (Float) -> String = { v ->
+        when (unit) {
+            "dp" -> "${v.roundToInt()} dp"
+            "dp1" -> String.format(java.util.Locale.US, "%.1f dp", v)
+            "x" -> String.format(java.util.Locale.US, "×%.2f", v)
+            "pct" -> "${(v * 100).roundToInt()}%"
+            else -> "${v.roundToInt()}"
+        }
+    }
+    var local by remember(path, field, ThemeEditor.editDark, shown) { mutableFloatStateOf(shown ?: range.start) }
+    fun commit(v: Float) {
+        local = v
+        val out: Any = if (unit == "int" || unit == "dp") v.roundToInt() else (v * 100).roundToInt() / 100.0
+        ThemeEditor.set(path, field, out)
+    }
     GroupItem {
-        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(tr(title), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = cs.onSurface)
-                Text(
-                    if (shown == null) tr("Not set") else when (unit) {
-                        "dp" -> "${shown.roundToInt()} dp"
-                        "dp1" -> String.format("%.1f dp", shown)
-                        "x" -> String.format("×%.2f", shown)
-                        "pct" -> "${(shown * 100).roundToInt()}%"
-                        else -> "${shown.roundToInt()}"
-                    },
-                    style = MaterialTheme.typography.labelLarge, color = if (own != null) cs.primary else cs.onSurfaceVariant
+                StepperValuePill(
+                    title = title,
+                    value = local,
+                    range = range,
+                    format = fmt,
+                    steps = steps,
+                    displayOverride = if (shown == null && local == range.start) tr("Not set") else null,
+                    pillContainerColor = if (own != null) cs.primaryContainer else cs.surfaceContainerHighest,
+                    pillContentColor = if (own != null) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                    onValueChange = ::commit
                 )
-                if (own != null) IconButton(onClick = { ThemeEditor.set(path, field, null) }) { Icon(Icons.Rounded.Close, tr("Reset"), Modifier.size(18.dp)) }
-                else Spacer(Modifier.width(12.dp))
+                if (own != null) IconButton(onClick = { ThemeEditor.set(path, field, null) }, modifier = Modifier.size(28.dp)) {
+                    Icon(Icons.Rounded.Close, tr("Reset"), Modifier.size(16.dp))
+                }
             }
-            var local by remember(path, field, ThemeEditor.editDark, shown) { mutableFloatStateOf(shown ?: range.start) }
             Slider(
                 value = local.coerceIn(range.start, range.endInclusive),
                 onValueChange = { local = it },
-                onValueChangeFinished = {
-                    val v: Any = if (unit == "int" || unit == "dp") local.roundToInt() else (local * 100).roundToInt() / 100.0
-                    ThemeEditor.set(path, field, v)
-                },
+                onValueChangeFinished = { commit(local) },
                 valueRange = range, steps = steps
             )
         }

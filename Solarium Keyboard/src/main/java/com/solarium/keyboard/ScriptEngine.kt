@@ -148,6 +148,8 @@ private class Mod(val plugin: KeyboardPlugin) {
     val layouts = HashMap<String, List<KeyRow>>()
     /** How many times the mod overran its time budget: after three, its handlers are disabled until reload. */
     var timeouts = 0
+    /** Consecutive runtime errors: after five, the mod is isolated and disabled so it cannot hang or drop input. */
+    var consecutiveErrors = 0
     /** Timestamps of recent kb.http requests — at most 20 per minute. */
     val httpTimes = ArrayDeque<Long>()
     /** A skin set on the fly (kb.setSkin). */
@@ -333,17 +335,30 @@ object ScriptHost {
         else -> t.message ?: t.javaClass.simpleName
     }
 
+    private fun disableMod(m: Mod, reason: String) {
+        m.handlers.clear()
+        m.timers.values.forEach(main::removeCallbacks)
+        m.timers.clear()
+        m.parked.clear()
+        if (m.touches) {
+            m.touches = false
+            touchCapture = mods.values.any { it.touches }
+        }
+        log(m.plugin.id, "⏸ $reason")
+    }
+
     private fun <T> exec(m: Mod, budgetMs: Long, block: () -> T): Result<T> {
         return try {
-            Result.success(m.runtime.execute(budgetMs, block))
+            val res = m.runtime.execute(budgetMs, block)
+            m.consecutiveErrors = 0
+            Result.success(res)
         } catch (t: Throwable) {
             log(m.plugin.id, "✕ " + describe(t))
-            // a mod that froze the keyboard three times gets no more events or timers
+            // Isolate misbehaving mods so they cannot freeze typing, drop input, or lock touchCapture
             if (t is ScriptTimeout && ++m.timeouts >= 3 && m.handlers.isNotEmpty()) {
-                m.handlers.clear()
-                m.timers.values.forEach(main::removeCallbacks)
-                m.timers.clear()
-                log(m.plugin.id, "⏸ " + tr("the mod was slowing the keyboard down and is disabled until restart"))
+                disableMod(m, tr("the mod was slowing the keyboard down and is disabled until restart"))
+            } else if (++m.consecutiveErrors >= 5 && m.handlers.isNotEmpty()) {
+                disableMod(m, tr("the mod threw repeated errors and is disabled until restart"))
             }
             Result.failure(t)
         }
@@ -594,7 +609,7 @@ object ScriptHost {
         if (!has(event) || !running.add(event)) return emptyList()
         val out = ArrayList<Any?>()
         try {
-            for (m in mods.values) {
+            for (m in mods.values.toList()) {
                 val hs = m.handlers[event] ?: continue
                 val perm = EVENT_PERMS[event]
                 if (perm != null && (privateMode || !m.has(perm))) continue
