@@ -1225,6 +1225,13 @@ class ComposeKeyboardService : InputMethodService(),
         return capsAfter(before)
     }
 
+    private val NO_CAP_ABBREVIATIONS = setOf(
+        "mr", "mrs", "ms", "dr", "prof", "jr", "sr", "st", "vs", "etc",
+        "eg", "e.g", "ie", "i.e", "fig", "no", "inc", "ltd", "co",
+        "approx", "dept", "govt", "ave", "blvd", "rd", "jan", "feb",
+        "mar", "apr", "aug", "sept", "oct", "nov", "dec"
+    )
+
     private fun capsAfter(before: CharSequence): Boolean {
         // invisible characters (zero-width space U+200B and other Cf) are transparent to case: some
         // apps (WhatsApp search) put them in an empty field — without this the capital didn't kick in
@@ -1232,7 +1239,23 @@ class ComposeKeyboardService : InputMethodService(),
         if (trimmed.isEmpty()) return true
         if (before.lastOrNull() == '\n') return true
         // a capital only after an end-of-sentence mark and a space
-        return trimmed.length < before.length && trimmed.last() in ".!?…"
+        if (trimmed.length >= before.length) return false
+        val end = trimmed.last()
+        if (end !in ".!?…") return false
+        // Ellipses ("...", "…") should not trigger auto-capitalisation
+        if (end == '…') return false
+        if (end == '.' && trimmed.length >= 2 && trimmed[trimmed.length - 2] == '.') return false
+        // Inspect the token immediately before the punctuation mark
+        val lastToken = trimmed.toString().substringAfterLast(' ').substringAfterLast('\n')
+        val withoutEnd = lastToken.dropLast(1)
+        if (withoutEnd.isEmpty()) return false
+        val lowerToken = withoutEnd.lowercase()
+        // Avoid false capitals after URLs, emails, or decimal/version numbers
+        if (lowerToken.contains('@') || lowerToken.contains("://") || lowerToken.startsWith("www.")) return false
+        if (end == '.' && withoutEnd.last().isDigit() && withoutEnd.contains('.')) return false
+        // Avoid false capitals after common abbreviations (Mr., Dr., e.g., i.e., etc.)
+        if (end == '.' && lowerToken in NO_CAP_ABBREVIATIONS) return false
+        return true
     }
 
     /** For scripts without capitals, Shift enables a second letter row — it must not turn on automatically. */
@@ -1257,9 +1280,9 @@ class ComposeKeyboardService : InputMethodService(),
         val before = runCatching { currentInputConnection?.getTextBeforeCursor(8, 0) }.getOrNull() ?: return
         val trimmed = before.trimEnd { it.isWhitespace() || it.category == CharCategory.FORMAT }
         if (trimmed.isEmpty() || trimmed.last() !in ".!?…") return
+        if (!capsAfter(before)) return
         val stem = trimmed.trimEnd { it in ".!?…" }
         if (stem.isEmpty() || !stem.last().isLetterOrDigit()) return
-        if (trimmed.length == before.length && before.lastOrNull() != '\n') return
         kb.shift = ShiftState.SINGLE
         autoShift = true
     }
@@ -1351,10 +1374,12 @@ class ComposeKeyboardService : InputMethodService(),
     }
 
     /** Cursor moved: Shift by position in the sentence, and the word under the cursor for correction. */
+    private var manualShiftOverride = false
+
     private fun inspectCursor(pos: Int) {
         val ic = currentInputConnection ?: return
         val before = runCatching { ic.getTextBeforeCursor(48, 0) }.getOrNull() ?: return
-        if (autoCapAllowed() && kb.shift != ShiftState.CAPS_LOCK &&
+        if (autoCapAllowed() && kb.shift != ShiftState.CAPS_LOCK && !manualShiftOverride &&
             // a fresh manual Shift (Shift+Space) must not be undone by a racing cursor update
             SystemClock.uptimeMillis() - lastShiftTime > 600L
         ) {
@@ -1363,6 +1388,9 @@ class ComposeKeyboardService : InputMethodService(),
                 kb.shift = if (cap) ShiftState.SINGLE else ShiftState.OFF
                 autoShift = cap
             }
+        }
+        if (manualShiftOverride && before.isNotEmpty() && !before.last().isWhitespace()) {
+            manualShiftOverride = false
         }
         if (!flags.suggestions || flags.isPassword || kb.language.composer != Composer.NONE) return
         val after = runCatching { ic.getTextAfterCursor(48, 0) }.getOrNull() ?: return
@@ -1727,6 +1755,7 @@ class ComposeKeyboardService : InputMethodService(),
     private fun learn(previous: String, word: String, boost: Int = 1) {
         // pinyin/romaji Latin letters are not words of the language
         if (Cjk.isCjk(kb.language.composer)) return
+        WordPredictorEngine.continuousLearning = settings.continuousLearning
         if (!flags.isPassword && flags.suggestions && !settings.incognito) {
             val prev2 = if (previous.isNotEmpty()) wordBeforePrevious(previous) else ""
             WordPredictorEngine.learn(kb.language, previous, word, boost, prev2)
@@ -2524,6 +2553,7 @@ class ComposeKeyboardService : InputMethodService(),
             kb.shift == ShiftState.SINGLE -> ShiftState.OFF
             else -> ShiftState.SINGLE
         }
+        manualShiftOverride = (kb.shift == ShiftState.OFF)
         lastShiftTime = now
         schedulePredictions()
     }
@@ -2703,9 +2733,15 @@ class ComposeKeyboardService : InputMethodService(),
     private var typingStats: TypingStats? = null
 
     override fun keyDown(key: KeyModel) {
-        val special = key.type == KeyType.SPACE || key.type == KeyType.ENTER ||
-            key.type == KeyType.BACKSPACE || key.type == KeyType.SHIFT
-        HapticsEngine.keyPress(this, inputView, settings, special)
+        val feature = when (key.type) {
+            KeyType.SPACE -> HapticFeature.SPACE
+            KeyType.ENTER -> HapticFeature.ENTER
+            KeyType.BACKSPACE -> HapticFeature.DELETE
+            KeyType.SHIFT -> HapticFeature.SHIFT
+            else -> HapticFeature.KEY
+        }
+        val special = feature != HapticFeature.KEY
+        HapticsEngine.keyPress(this, inputView, settings, special, feature)
         if (ScriptHost.has("press") && !flags.isPassword) {
             ScriptHost.emit("press", mapOf("label" to KeyboardGeometry.nameOf(key), "type" to key.type.name.lowercase()))
         }
@@ -2727,7 +2763,7 @@ class ComposeKeyboardService : InputMethodService(),
 
     override fun keyUp() = HapticsEngine.release(this, settings)
 
-    override fun keyTick() = HapticsEngine.tick(this, inputView, settings)
+    override fun keyTick() = HapticsEngine.tick(this, inputView, settings, HapticFeature.LONG_PRESS)
 
     override fun commitKey(key: KeyModel, text: String) {
         deletedText = null
@@ -3968,18 +4004,28 @@ class ComposeKeyboardService : InputMethodService(),
 
     /** What the AI last inserted and what was there before: (inserted text before the cursor, previous text). */
     private var aiBackup: Pair<String, String>? = null
+    private var lastAiTask: AiTask? = null
+    private var lastAiInstruction: String = ""
+    private var lastAiFixOnly: Boolean = false
 
     /** The user kept typing or closed the keyboard — there is nothing left to undo of the AI edit. */
     private fun clearAiUndo() {
-        if (aiBackup == null && !kb.aiCanUndo) return
+        if (aiBackup == null && !kb.aiCanUndo && !kb.aiCanRetry && kb.aiStatusMessage.isEmpty()) return
         aiBackup = null
         kb.aiCanUndo = false
+        kb.aiCanRetry = false
+        kb.aiStatusMessage = ""
     }
 
     override fun aiTool(id: String) {
         when (id) {
             "prompt" -> {
                 togglePanel(ActivePanel.AI_PROMPT)
+                return
+            }
+            "retry" -> {
+                if (lastAiFixOnly) aiFix()
+                else lastAiTask?.let { aiRun(it, lastAiInstruction) }
                 return
             }
             "undo" -> {
@@ -4031,12 +4077,23 @@ class ComposeKeyboardService : InputMethodService(),
         }
         val s = settings
         val keys = AiKeys.of(s)
+        val contextBefore = if (t != null && t.selection) {
+            runCatching { ic.getTextBeforeCursor(600, 0)?.toString().orEmpty() }.getOrDefault("")
+        } else ""
+        lastAiTask = task
+        lastAiInstruction = instruction
+        lastAiFixOnly = false
         kb.aiBusy = true
         kb.aiTask = task.id
+        kb.aiCanRetry = false
+        kb.aiStatusMessage = ""
         val started = SystemClock.uptimeMillis()
         serviceScope.launch {
             val r = try {
-                AiFix.run(this@ComposeKeyboardService, t?.text.orEmpty(), keys, kb.language.id.substringBefore('-'), task, instruction).also {
+                AiFix.run(
+                    this@ComposeKeyboardService, t?.text.orEmpty(), keys,
+                    kb.language.id.substringBefore('-'), task, instruction, contextBefore
+                ).also {
                     if (it.isSuccess) delay(MIN_AI_ANIM_MS - (SystemClock.uptimeMillis() - started))
                 }
             } finally {
@@ -4045,6 +4102,9 @@ class ComposeKeyboardService : InputMethodService(),
             }
             val c = currentInputConnection ?: return@launch
             r.onSuccess { (out0, _) ->
+                val note = AiFix.lastStatusNote
+                kb.aiStatusMessage = note
+                if (note.isNotEmpty()) Toast.makeText(this@ComposeKeyboardService, note, Toast.LENGTH_SHORT).show()
                 when {
                     // continue and write from scratch — insertion at the cursor
                     task == AiTask.CONTINUE || t == null -> {
@@ -4071,7 +4131,10 @@ class ComposeKeyboardService : InputMethodService(),
                     }
                 }
             }.onFailure { e ->
-                Toast.makeText(this@ComposeKeyboardService, e.message ?: tr("Couldn't process the text"), Toast.LENGTH_LONG).show()
+                val msg = e.message ?: tr("Couldn't process the text")
+                kb.aiStatusMessage = msg
+                kb.aiCanRetry = true
+                Toast.makeText(this@ComposeKeyboardService, msg, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -4088,7 +4151,11 @@ class ComposeKeyboardService : InputMethodService(),
         }
         val s = settings
         val keys = AiKeys.of(s)
+        lastAiFixOnly = true
+        lastAiTask = AiTask.PROOFREAD
         kb.aiBusy = true
+        kb.aiCanRetry = false
+        kb.aiStatusMessage = ""
         val started = SystemClock.uptimeMillis()
         serviceScope.launch {
             val r = try {
@@ -4101,6 +4168,9 @@ class ComposeKeyboardService : InputMethodService(),
             }
             val c = currentInputConnection ?: return@launch
             r.onSuccess { (out, _) ->
+                val note = AiFix.lastStatusNote
+                kb.aiStatusMessage = note
+                if (note.isNotEmpty()) Toast.makeText(this@ComposeKeyboardService, note, Toast.LENGTH_SHORT).show()
                 when {
                     out == t.text -> Toast.makeText(this@ComposeKeyboardService, tr("No mistakes found"), Toast.LENGTH_SHORT).show()
                     // while waiting for the reply the text was changed — don't overwrite what the user has typed since
@@ -4111,7 +4181,10 @@ class ComposeKeyboardService : InputMethodService(),
                     }
                 }
             }.onFailure { e ->
-                Toast.makeText(this@ComposeKeyboardService, e.message ?: tr("Couldn't fix the text"), Toast.LENGTH_SHORT).show()
+                val msg = e.message ?: tr("Couldn't fix the text")
+                kb.aiStatusMessage = msg
+                kb.aiCanRetry = true
+                Toast.makeText(this@ComposeKeyboardService, msg, Toast.LENGTH_LONG).show()
             }
         }
     }

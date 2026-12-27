@@ -347,6 +347,15 @@ internal fun TypingPage(settings: KeyboardSettings, part: SettingsPage) {
         }
     }
     if (part == SettingsPage.TYPING) SettingsSection("Privacy") {
+        ToggleItem(
+            Icons.Rounded.Psychology,
+            "Continuous learning",
+            "Automatically learn accepted corrections and newly typed words faster",
+            settings.continuousLearning
+        ) {
+            KeyboardPrefs.edit(context) { putBoolean("continuous_learning", it) }
+            WordPredictorEngine.continuousLearning = it
+        }
         ToggleItem(Icons.Rounded.VisibilityOff, "Incognito", "Doesn't learn new words or remember the clipboard. The button is on the toolbar too", settings.incognito) {
             KeyboardPrefs.edit(context) { putBoolean("incognito", it) }
         }
@@ -511,6 +520,8 @@ internal fun FeedbackPage(settings: KeyboardSettings) {
                         SliderItem(
                             icon = Icons.Rounded.Timer, title = "Duration",
                             value = settings.vibrationMs, range = 1f..80f,
+                            explicitStep = 1f,
+                            unboundedUpper = true,
                             format = { "${it.roundToInt()} " + tr("ms") },
                             onDrag = { v -> HapticsEngine.preview(context, HapticMode.CUSTOM, v, settings.vibrationAmplitude) },
                             onCommit = { v -> KeyboardPrefs.edit(context) { putFloat("vibration_ms", v) } }
@@ -518,18 +529,61 @@ internal fun FeedbackPage(settings: KeyboardSettings) {
                         SliderItem(
                             icon = Icons.Rounded.Bolt, title = "Strength",
                             value = settings.vibrationAmplitude, range = 1f..255f,
+                            explicitStep = 2.55f,
+                            unboundedUpper = true,
                             format = { "${(it / 2.55f).roundToInt()}%" },
                             onDrag = { v -> HapticsEngine.preview(context, HapticMode.CUSTOM, settings.vibrationMs, v) },
                             onCommit = { v -> KeyboardPrefs.edit(context) { putFloat("vibration_amplitude", v) } }
                         )
                     }
                 }
-                ToggleItem(Icons.Rounded.Keyboard, "Stronger on Shift, Enter and space", null, settings.strongSpecialKeys) {
-                    KeyboardPrefs.edit(context) { putBoolean("strong_special_keys", it) }
-                }
                 ToggleItem(Icons.Rounded.SwapVert, "Vibrate on release", null, settings.vibrateOnRelease) {
                     KeyboardPrefs.edit(context) { putBoolean("vibrate_on_release", it) }
                 }
+                ActionItem(
+                    icon = Icons.Rounded.RestartAlt,
+                    title = "Reset per-feature levels",
+                    subtitle = "Match all individual key levels to the global preset",
+                    onClick = {
+                        KeyboardPrefs.edit(context) {
+                            HapticFeature.entries.forEach { f -> remove(f.prefKey) }
+                        }
+                        Toast.makeText(context, "Vibration levels reset", Toast.LENGTH_SHORT).show()
+                    }
+                )
+            }
+        }
+    }
+    AnimatedVisibility(
+        visible = settings.hapticsEnabled,
+        enter = expandVertically(spring(dampingRatio = 0.8f, stiffness = 400f)) + fadeIn(),
+        exit = shrinkVertically() + fadeOut()
+    ) {
+        SettingsSection("Per-feature vibration") {
+            val featureIcons = mapOf(
+                HapticFeature.KEY to Icons.Rounded.Keyboard,
+                HapticFeature.SHIFT to Icons.Rounded.ArrowUpward,
+                HapticFeature.SPACE to Icons.Rounded.SpaceBar,
+                HapticFeature.DELETE to Icons.Rounded.Backspace,
+                HapticFeature.ENTER to Icons.Rounded.KeyboardReturn,
+                HapticFeature.LONG_PRESS to Icons.Rounded.TouchApp,
+                HapticFeature.SWIPE to Icons.Rounded.Swipe,
+                HapticFeature.SUGGESTION to Icons.Rounded.AutoAwesome,
+                HapticFeature.RELEASE to Icons.Rounded.SwapVert
+            )
+            HapticFeature.entries.forEach { feature ->
+                val currentAmp = settings.vibrationFor(feature)
+                SliderItem(
+                    icon = featureIcons[feature] ?: Icons.Rounded.Vibration,
+                    title = feature.title,
+                    value = currentAmp,
+                    range = 0f..255f,
+                    explicitStep = 2.55f,
+                    unboundedUpper = true,
+                    format = { v -> if (v <= 0.5f) tr("Off") else "${(v / 2.55f).roundToInt()}%" },
+                    onDrag = { v -> if (v > 0f) HapticsEngine.preview(context, HapticMode.CUSTOM, settings.vibrationMs, v) },
+                    onCommit = { v -> KeyboardPrefs.edit(context) { putFloat(feature.prefKey, v) } }
+                )
             }
         }
     }

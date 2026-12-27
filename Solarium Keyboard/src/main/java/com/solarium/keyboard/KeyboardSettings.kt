@@ -177,6 +177,16 @@ data class KeyboardSettings(
     val vibrationAmplitude: Float = 135f,
     val vibrateOnRelease: Boolean = false,
     val strongSpecialKeys: Boolean = true,
+    // Independent per-feature vibration amplitudes (-1f = derive from global vibrationAmplitude; 0f = off)
+    val vibKey: Float = -1f,
+    val vibShift: Float = -1f,
+    val vibSpace: Float = -1f,
+    val vibDelete: Float = -1f,
+    val vibEnter: Float = -1f,
+    val vibLongPress: Float = -1f,
+    val vibSwipe: Float = -1f,
+    val vibSuggestion: Float = -1f,
+    val vibRelease: Float = -1f,
     val soundEnabled: Boolean = false,
     val longPressMs: Float = 320f,
     val enterHoldSend: Boolean = true,
@@ -358,6 +368,7 @@ data class KeyboardSettings(
     val soundStyle: String = "SYSTEM",
     val autoPair: Boolean = false,                // ( → () и курсор внутрь
     val incognito: Boolean = false,               // не учить слова и не запоминать буфер
+    val continuousLearning: Boolean = false,      // opt-in faster learning from accepted corrections and drafts
     // --- оформление из плагина ---
     val skinPlugin: String = "",
     /** Настройки тем: JSON { "id темы": { "id настройки": значение } }. */
@@ -482,6 +493,33 @@ data class KeyboardSettings(
             "giphyKey=${mask(giphyKey)}, klipyKey=${mask(klipyKey)})"
     }
 
+    fun hasExplicitVibration(feature: HapticFeature): Boolean = when (feature) {
+        HapticFeature.KEY -> vibKey >= 0f
+        HapticFeature.SHIFT -> vibShift >= 0f
+        HapticFeature.SPACE -> vibSpace >= 0f
+        HapticFeature.DELETE -> vibDelete >= 0f
+        HapticFeature.ENTER -> vibEnter >= 0f
+        HapticFeature.LONG_PRESS -> vibLongPress >= 0f
+        HapticFeature.SWIPE -> vibSwipe >= 0f
+        HapticFeature.SUGGESTION -> vibSuggestion >= 0f
+        HapticFeature.RELEASE -> vibRelease >= 0f
+    }
+
+    fun vibrationFor(feature: HapticFeature): Float {
+        val raw = when (feature) {
+            HapticFeature.KEY -> vibKey
+            HapticFeature.SHIFT -> vibShift
+            HapticFeature.SPACE -> vibSpace
+            HapticFeature.DELETE -> vibDelete
+            HapticFeature.ENTER -> vibEnter
+            HapticFeature.LONG_PRESS -> vibLongPress
+            HapticFeature.SWIPE -> vibSwipe
+            HapticFeature.SUGGESTION -> vibSuggestion
+            HapticFeature.RELEASE -> vibRelease
+        }
+        return if (raw >= 0f) raw else (vibrationAmplitude * feature.defaultMultiplier).coerceAtLeast(1f)
+    }
+
     fun accentSpec(): WavySpec {
         val p = ExpressiveShapePreset.fromId(shapePreset)
         // у готовых форм и круга волн нет — не плодим отдельные кэшированные пути для каждого значения ползунков
@@ -494,6 +532,8 @@ object KeyboardPrefs {
     const val PREFS_NAME = "solarium_keyboard_v7_prefs"
     const val CUSTOM_FONT_FILENAME = "custom_keyboard_font.ttf"
     const val CUSTOM_APP_FONT_FILENAME = "custom_app_font.ttf"
+    const val CUSTOM_FONTS_DIR = "custom_fonts"
+    private const val KEY_SAVED_CUSTOM_FONTS = "saved_custom_fonts"
 
     private val state = mutableStateOf(KeyboardSettings())
     private var listener: SharedPreferences.OnSharedPreferenceChangeListener? = null
@@ -579,9 +619,18 @@ object KeyboardPrefs {
             hapticsEnabled = p.getBoolean("haptics_enabled", true),
             hapticMode = p.getString("haptic_mode", HapticMode.CUSTOM.id) ?: HapticMode.CUSTOM.id,
             vibrationMs = p.getFloat("vibration_ms", 16f).coerceIn(1f, 80f),
-            vibrationAmplitude = p.getFloat("vibration_amplitude", 135f).coerceIn(1f, 255f),
+            vibrationAmplitude = p.getFloat("vibration_amplitude", 135f).coerceAtLeast(0f),
             vibrateOnRelease = p.getBoolean("vibrate_on_release", false),
             strongSpecialKeys = p.getBoolean("strong_special_keys", true),
+            vibKey = p.getFloat("vib_key", -1f),
+            vibShift = p.getFloat("vib_shift", -1f),
+            vibSpace = p.getFloat("vib_space", -1f),
+            vibDelete = p.getFloat("vib_delete", -1f),
+            vibEnter = p.getFloat("vib_enter", -1f),
+            vibLongPress = p.getFloat("vib_long_press", -1f),
+            vibSwipe = p.getFloat("vib_swipe", -1f),
+            vibSuggestion = p.getFloat("vib_suggestion", -1f),
+            vibRelease = p.getFloat("vib_release", -1f),
             soundEnabled = p.getBoolean("sound_enabled", false),
             longPressMs = p.getFloat("long_press_ms", 320f).coerceIn(180f, 700f),
             enterHoldSend = p.getBoolean("enter_hold_send", true),
@@ -724,6 +773,7 @@ object KeyboardPrefs {
                 ?: if (p.getLong("custom_sound_version", 0L) != 0L) "CUSTOM" else "SYSTEM",
             autoPair = p.getBoolean("auto_pair", false),
             incognito = p.getBoolean("incognito", false),
+            continuousLearning = p.getBoolean("continuous_learning", false),
             skinPlugin = p.getString("skin_plugin", "") ?: "",
             skinOptions = p.getString("skin_options", "") ?: "",
             languages = (p.getString("languages", "en-gb")?.ifBlank { "en-gb" } ?: "en-gb")
@@ -800,7 +850,7 @@ object KeyboardPrefs {
             "double_space_period", "haptics_enabled", "vibrate_on_release", "strong_special_keys", "sound_enabled",
             "show_hints", "show_header", "number_pad", "floating_keyboard", "liquid_glass", "glass_merge", "myanmar_visual", "show_suggestions", "inline_calculator", "enter_hold_send", "show_mic_button", "voice_auto_stop", "suggestions_full_width", "show_emoji_key", "show_globe_key", "panel_animations",
             "backspace_swipe", "fast_backspace_repeat", "swipe_down_hide", "clipboard_history", "clipboard_space_after_paste", "auto_clean_messy_paste", "clipboard_pinned_top", "clipboard_hide_on_type", "classic_settings_ui", "show_keyboard_preview", "instant_input", "glide_typing", "glide_trail", "swipe_up_hint",
-            "space_long_press", "auto_pair", "incognito", "dict_auto_download", "punctuation_keys", "keep_symbol_pages_open", "smart_punctuation", "static_photo_blur", "dynamic_shadows",
+            "space_long_press", "auto_pair", "incognito", "continuous_learning", "dict_auto_download", "punctuation_keys", "keep_symbol_pages_open", "smart_punctuation", "static_photo_blur", "dynamic_shadows",
             "system_spellcheck", "edit_bar", "auto_space_punct", "auto_code_detect", "eco_mode", "eco_press", "eco_panels", "eco_blur", "eco_trail", "eco_preview", "eco_haptics", "eco_sound", "eco_suggestions", "dash_merge", "clip_screenshots", "correct_everywhere", "dynamic_zones", "ai_voice_cleanup", "tools_button", "pinned_tools", "landscape_split", "separate_app_font"
         ).forEach { put(it, 'b') }
         listOf(
@@ -922,8 +972,44 @@ object KeyboardPrefs {
         putFloat("wave_amplitude_percent", preset.defaultAmplitude)
     }
 
-    fun saveCustomFont(context: Context, name: String) = edit(context) {
-        putString("font_style", "CUSTOM")
+    data class SavedCustomFont(val id: String, val name: String, val fileName: String)
+
+    fun listSavedFonts(context: Context): List<SavedCustomFont> {
+        val raw = prefs(context).getString(KEY_SAVED_CUSTOM_FONTS, null).orEmpty()
+        val dir = File(context.filesDir, CUSTOM_FONTS_DIR)
+        val out = mutableListOf<SavedCustomFont>()
+        if (raw.isNotBlank()) {
+            runCatching {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val fileName = o.optString("file").takeIf { it.isNotBlank() } ?: continue
+                    if (!File(dir, fileName).let { it.exists() && it.length() > 0L }) continue
+                    val name = o.optString("name").ifBlank { fileName.substringBeforeLast('.') }
+                    out += SavedCustomFont("CUSTOM:$fileName", name, fileName)
+                }
+            }
+        }
+        return out
+    }
+
+    private fun writeSavedFonts(context: Context, list: List<SavedCustomFont>) {
+        val arr = JSONArray()
+        list.forEach { f ->
+            arr.put(JSONObject().put("name", f.name).put("file", f.fileName))
+        }
+        edit(context) { putString(KEY_SAVED_CUSTOM_FONTS, arr.toString()) }
+    }
+
+    fun addSavedFont(context: Context, name: String, fileName: String): String {
+        val display = name.substringBeforeLast('.').ifBlank { name }
+        val existing = listSavedFonts(context).filterNot { it.fileName == fileName }
+        writeSavedFonts(context, existing + SavedCustomFont("CUSTOM:$fileName", display, fileName))
+        return "CUSTOM:$fileName"
+    }
+
+    fun saveCustomFont(context: Context, name: String, styleId: String = "CUSTOM") = edit(context) {
+        putString("font_style", styleId)
         putString("custom_font_name", name)
         putLong("custom_font_version", System.currentTimeMillis())
     }
@@ -937,9 +1023,9 @@ object KeyboardPrefs {
         }
     }
 
-    fun saveCustomAppFont(context: Context, name: String) = edit(context) {
+    fun saveCustomAppFont(context: Context, name: String, styleId: String = "CUSTOM") = edit(context) {
         putBoolean("separate_app_font", true)
-        putString("app_font_style", "CUSTOM")
+        putString("app_font_style", styleId)
         putString("app_custom_font_name", name)
         putLong("app_custom_font_version", System.currentTimeMillis())
     }

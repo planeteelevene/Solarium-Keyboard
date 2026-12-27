@@ -149,4 +149,22 @@ class UndoBackspaceTest {
         assertEquals("Ibrahim", primary.displayText)
         assertEquals("Ibrahim", primary.commitWord)
     }
+
+    @Test
+    fun contextualPossessiveRecoveryFixesPeoplesAndRespectsPluralModifiers() {
+        val peoplesPill = GrammarAndAutocorrectProcessor.findGrammarPill("most peoples ", enabled = true)
+        assertNotNull(peoplesPill)
+        assertEquals("people's", peoplesPill!!.replacementText)
+
+        // Plural ethnic/group modifier should NOT force possessive
+        assertNull(GrammarAndAutocorrectProcessor.findGrammarPill("indigenous peoples ", enabled = true))
+
+        val childrensPill = GrammarAndAutocorrectProcessor.findGrammarPill("the childrens ", enabled = true)
+        assertNotNull(childrensPill)
+        assertEquals("children's", childrensPill!!.replacementText)
+
+        val todaysPill = GrammarAndAutocorrectProcessor.findGrammarPill("todays ", enabled = true)
+        assertNotNull(todaysPill)
+        assertEquals("today's", todaysPill!!.replacementText)
+    }
 }

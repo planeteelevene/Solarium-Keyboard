@@ -277,21 +277,39 @@ internal fun importCustomFont(
     context: Context,
     uri: Uri,
     fileName: String = KeyboardPrefs.CUSTOM_FONT_FILENAME
-): String? = runCatching {
+): String? = importPersistentCustomFont(context, uri, fileName)?.first
+
+/**
+ * Copies an imported .ttf / .otf font into persistent internal storage (both the legacy slot
+ * and custom_fonts/) and validates it so it remains available and selectable across restarts.
+ * Returns (displayName, storedFileName) or null if invalid.
+ */
+internal fun importPersistentCustomFont(
+    context: Context,
+    uri: Uri,
+    legacyFileName: String = KeyboardPrefs.CUSTOM_FONT_FILENAME
+): Pair<String, String>? = runCatching {
     var name = "CustomFont.ttf"
     context.contentResolver.query(uri, null, null, null, null)?.use { c ->
         val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
         if (idx >= 0 && c.moveToFirst()) name = c.getString(idx) ?: name
     }
-    val temp = File(context.cacheDir, "font_check.ttf")
+    val ext = name.substringAfterLast('.', "ttf").lowercase().let { if (it == "otf" || it == "ttf") it else "ttf" }
+    val safeBase = name.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9._-]"), "_").trim('_').ifBlank { "font" }.take(40)
+    val temp = File(context.cacheDir, "font_check.$ext")
     context.contentResolver.openInputStream(uri)?.use { input -> temp.outputStream().use { input.copyTo(it) } } ?: return null
-    if (AndroidTypeface.Builder(temp).build() == null) {
+    val valid = runCatching { AndroidTypeface.createFromFile(temp) }.getOrNull() != null ||
+        runCatching { AndroidTypeface.Builder(temp).build() }.getOrNull() != null
+    if (!valid || temp.length() <= 0L) {
         temp.delete()
         return null
     }
-    temp.copyTo(File(context.filesDir, fileName), overwrite = true)
+    val dir = File(context.filesDir, KeyboardPrefs.CUSTOM_FONTS_DIR).apply { mkdirs() }
+    val storedName = "${safeBase}.$ext"
+    temp.copyTo(File(dir, storedName), overwrite = true)
+    temp.copyTo(File(context.filesDir, legacyFileName), overwrite = true)
     temp.delete()
-    name
+    name to storedName
 }.getOrNull()
 
 /** The image is shrunk to ~1600 px and re-encoded — the keyboard does not keep a 50-megapixel photo in memory. */
@@ -610,6 +628,7 @@ private fun SettingsPageScaffold(
     ) { padding ->
         val topBarPad = padding.calculateTopPadding()
         val bottomBlur = if (showBottomBar) padding.calculateBottomPadding() else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val fastScrollLetters = remember(page) { mutableStateOf<List<String>>(emptyList()) }
         Box(Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier.fillMaxSize()
@@ -625,7 +644,8 @@ private fun SettingsPageScaffold(
                     LocalClearTarget provides onClearTarget,
                     LocalSettingsScrollState provides scrollState,
                     LocalSettingsScrollEnabled provides { enabled -> userScrollEnabled = enabled },
-                    LocalSettingsFilter provides if (hasOwnSearch || home) "" else filterQuery
+                    LocalSettingsFilter provides if (hasOwnSearch || home) "" else filterQuery,
+                    LocalFastScrollLetters provides fastScrollLetters
                 ) {
                     if (home && homeQuery.isNotBlank()) {
                         val found = SettingsSearch.find(homeQuery)
@@ -678,6 +698,12 @@ private fun SettingsPageScaffold(
             }
             Spacer(Modifier.height(24.dp))
         }
+        ConditionalFastScrollbar(
+            scrollState = scrollState,
+            topPadding = topBarPad,
+            bottomPadding = bottomBlur,
+            letters = fastScrollLetters.value
+        )
     }
 }
 }
@@ -1158,37 +1184,50 @@ private fun AppLanguageDialog(current: String, onDismiss: () -> Unit) {
                     androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(androidx.core.os.LocaleListCompat.forLanguageTags(lang.locale))
                     onDismiss()
                 }
-                LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (terms.isEmpty() || "universal".contains(query.trim().lowercase())) {
-                        item {
+                val langListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                val showUniversal = terms.isEmpty() || "universal".contains(query.trim().lowercase())
+                val langCount = langs.size + if (showUniversal) 1 else 0
+                Box(Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                    LazyColumn(state = langListState, modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        if (showUniversal) {
+                            item {
+                                LanguageChoice(
+                                    title = tr("Universal"),
+                                    subtitle = "English (UK) · ${tr("Default")}",
+                                    selected = current == "en"
+                                ) {
+                                    KeyboardPrefs.edit(context) { putString("app_language", "en") }
+                                    I18n.apply("en")
+                                    androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(androidx.core.os.LocaleListCompat.forLanguageTags("en"))
+                                    onDismiss()
+                                }
+                            }
+                        }
+                        items(langs, key = { it.id }) { lang ->
                             LanguageChoice(
-                                title = tr("Universal"),
-                                subtitle = "English (UK) · ${tr("Default")}",
-                                selected = current == "en"
+                                title = lang.displayTitle(),
+                                subtitle = lang.title,
+                                selected = current == lang.id
                             ) {
-                                KeyboardPrefs.edit(context) { putString("app_language", "en") }
-                                I18n.apply("en")
-                                androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(androidx.core.os.LocaleListCompat.forLanguageTags("en"))
+                                val code = lang.id.substringBefore('-').substringBefore('_').lowercase()
+                                KeyboardPrefs.edit(context) {
+                                    putString("app_language", code)
+                                    putString("languages", lang.id)
+                                }
+                                I18n.apply(code)
+                                androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(androidx.core.os.LocaleListCompat.forLanguageTags(lang.locale))
                                 onDismiss()
                             }
                         }
                     }
-                    items(langs, key = { it.id }) { lang ->
-                        LanguageChoice(
-                            title = lang.displayTitle(),
-                            subtitle = lang.title,
-                            selected = current == lang.id
-                        ) {
-                            val code = lang.id.substringBefore('-').substringBefore('_').lowercase()
-                            KeyboardPrefs.edit(context) {
-                                putString("app_language", code)
-                                putString("languages", lang.id)
-                            }
-                            I18n.apply(code)
-                            androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(androidx.core.os.LocaleListCompat.forLanguageTags(lang.locale))
-                            onDismiss()
+                    ConditionalLazyFastScrollbar(
+                        listState = langListState,
+                        totalItems = langCount,
+                        letterForIndex = { idx ->
+                            val adj = if (showUniversal) idx - 1 else idx
+                            langs.getOrNull(adj)?.displayTitle()
                         }
-                    }
+                    )
                 }
             }
         },

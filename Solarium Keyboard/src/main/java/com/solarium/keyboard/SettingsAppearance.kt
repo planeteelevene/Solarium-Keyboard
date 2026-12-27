@@ -155,7 +155,10 @@ internal fun FontPage(settings: KeyboardSettings) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
-    val fontOptions = listOf(
+    var savedFonts by remember(settings.customFontVersion, settings.appCustomFontVersion) {
+        mutableStateOf(KeyboardPrefs.listSavedFonts(context))
+    }
+    val baseFontOptions = listOf(
         "ROUNDED" to "Rounded",
         "QILKA" to "Qilka Bold",
         "SYSTEM" to "System",
@@ -163,25 +166,37 @@ internal fun FontPage(settings: KeyboardSettings) {
         "MONOSPACE" to "Monospace",
         "PIXEL" to "Pixel"
     )
-    fun fontSubtitle(style: String, customName: String): String =
-        if (style == "CUSTOM") "Custom font: $customName" else (fontOptions.firstOrNull { it.first == style }?.second ?: "Rounded")
+    val fontOptions = remember(savedFonts) {
+        baseFontOptions + savedFonts.map { it.id to it.name }
+    }
+    fun fontSubtitle(style: String, customName: String): String = when {
+        style.startsWith("CUSTOM:") -> "Custom font: ${savedFonts.firstOrNull { it.id == style }?.name ?: customName}"
+        style == "CUSTOM" -> "Custom font: $customName"
+        else -> fontOptions.firstOrNull { it.first == style }?.second ?: "Rounded"
+    }
 
     val fontLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) scope.launch {
-            val name = withContext(Dispatchers.IO) { importCustomFont(context, uri) }
-            if (name != null) {
-                KeyboardPrefs.saveCustomFont(context, name)
+            val res = withContext(Dispatchers.IO) { importPersistentCustomFont(context, uri) }
+            if (res != null) {
+                val (name, storedFile) = res
+                val styleId = KeyboardPrefs.addSavedFont(context, name, storedFile)
+                KeyboardPrefs.saveCustomFont(context, name, styleId)
+                savedFonts = KeyboardPrefs.listSavedFonts(context)
                 Toast.makeText(context, "Font ‘$name’ applied", Toast.LENGTH_SHORT).show()
             } else Toast.makeText(context, "Choose a valid .ttf or .otf font file", Toast.LENGTH_LONG).show()
         }
     }
     val appFontLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) scope.launch {
-            val name = withContext(Dispatchers.IO) {
-                importCustomFont(context, uri, KeyboardPrefs.CUSTOM_APP_FONT_FILENAME)
+            val res = withContext(Dispatchers.IO) {
+                importPersistentCustomFont(context, uri, KeyboardPrefs.CUSTOM_APP_FONT_FILENAME)
             }
-            if (name != null) {
-                KeyboardPrefs.saveCustomAppFont(context, name)
+            if (res != null) {
+                val (name, storedFile) = res
+                val styleId = KeyboardPrefs.addSavedFont(context, name, storedFile)
+                KeyboardPrefs.saveCustomAppFont(context, name, styleId)
+                savedFonts = KeyboardPrefs.listSavedFonts(context)
                 Toast.makeText(context, "App font ‘$name’ applied", Toast.LENGTH_SHORT).show()
             } else Toast.makeText(context, "Choose a valid .ttf or .otf font file", Toast.LENGTH_LONG).show()
         }
@@ -200,7 +215,8 @@ internal fun FontPage(settings: KeyboardSettings) {
             if (settings.separateAppFont) "Keyboard font family" else "Font family",
             fontSubtitle(settings.fontStyle, settings.customFontName),
             fontOptions,
-            settings.fontStyle
+            settings.fontStyle,
+            compactChips = true
         ) { f -> KeyboardPrefs.edit(context) { putString("font_style", f) } }
         SliderItem(
             icon = Icons.Rounded.FormatSize, title = "Text size",
@@ -225,7 +241,7 @@ internal fun FontPage(settings: KeyboardSettings) {
     SettingsSection("App font", keywords = listOf("app font", "separate", "settings font", "interface font", "keyboard font")) {
         ToggleItem(
             icon = Icons.Rounded.TextFormat,
-            title = "Separate app font",
+            title = "App font",
             subtitle = if (settings.separateAppFont) "The app uses its own font independent of the keyboard"
             else "App menus and settings use the keyboard font",
             checked = settings.separateAppFont
@@ -248,7 +264,8 @@ internal fun FontPage(settings: KeyboardSettings) {
                     "App font family",
                     fontSubtitle(settings.appFontStyle, settings.appCustomFontName),
                     fontOptions,
-                    settings.appFontStyle
+                    settings.appFontStyle,
+                    compactChips = true
                 ) { f -> KeyboardPrefs.edit(context) { putString("app_font_style", f) } }
                 ActionItem(
                     icon = Icons.Rounded.FontDownload,

@@ -168,7 +168,7 @@ object SettingsSearch {
             "Typeface" to "typeface",
             "Letter size" to "letter_size",
             "Load your own font" to "load_font",
-            "Separate app font" to "separate_app_font",
+            "App font" to "separate_app_font",
             "App font" to "app_font"
         )
 

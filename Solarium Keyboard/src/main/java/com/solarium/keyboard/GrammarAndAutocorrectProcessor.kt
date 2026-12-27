@@ -165,6 +165,40 @@ object GrammarAndAutocorrectProcessor {
             )
         }
 
+        // 3b. Missing-apostrophe possessives (e.g. "peoples" -> "people's" when context fits)
+        val pluralPeoplesModifiers = setOf(
+            "indigenous", "native", "many", "different", "ancient", "other", "diverse", "various",
+            "several", "multiple", "local", "tribal", "nomadic", "ethnic", "two", "three"
+        )
+        val possessiveMap = mapOf(
+            "peoples" to "people's",
+            "childrens" to "children's",
+            "womens" to "women's",
+            "mens" to "men's",
+            "everyones" to "everyone's",
+            "someones" to "someone's",
+            "anyones" to "anyone's",
+            "nobodys" to "nobody's",
+            "everybodys" to "everybody's",
+            "somebodys" to "somebody's",
+            "anybodys" to "anybody's",
+            "todays" to "today's",
+            "tomorrows" to "tomorrow's",
+            "yesterdays" to "yesterday's"
+        )
+        val possessiveFix = possessiveMap[lastLower]
+        if (possessiveFix != null && !(lastLower == "peoples" && prevWord in pluralPeoplesModifiers)) {
+            val casedFix = if (lastWord.firstOrNull()?.isUpperCase() == true) {
+                possessiveFix.replaceFirstChar { it.uppercase() }
+            } else possessiveFix
+            return GrammarPill(
+                originalText = lastWord,
+                replacementText = casedFix,
+                label = casedFix,
+                reason = "Possessive"
+            )
+        }
+
         // 4. Missing sentence-start capitalization (e.g. ". hello")
         if (words.size >= 2) {
             val antecedent = words[words.size - 2]

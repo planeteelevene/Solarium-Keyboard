@@ -138,6 +138,18 @@ import kotlin.math.sqrt
 // 5. ВИБРАЦИЯ И ЗВУК
 // ============================================================================
 
+enum class HapticFeature(val prefKey: String, val title: String, val defaultMultiplier: Float) {
+    KEY("vib_key", "Character keys", 1.0f),
+    SHIFT("vib_shift", "Shift & Caps Lock", 1.25f),
+    SPACE("vib_space", "Spacebar", 1.25f),
+    DELETE("vib_delete", "Delete / Backspace", 1.15f),
+    ENTER("vib_enter", "Enter / Action", 1.30f),
+    LONG_PRESS("vib_long_press", "Long-press & pop-ups", 1.10f),
+    SWIPE("vib_swipe", "Swipe & glide", 0.85f),
+    SUGGESTION("vib_suggestion", "Suggestions & toolbar", 0.90f),
+    RELEASE("vib_release", "Key release", 0.50f)
+}
+
 object HapticsEngine {
     @Volatile private var cached: Vibrator? = null
     @Volatile private var hasMotor: Boolean? = null
@@ -272,7 +284,13 @@ object HapticsEngine {
         worker.post { runCatching { audio?.playSoundEffect(fx, vol) } }
     }
 
-    fun keyPress(context: Context, view: View?, s: KeyboardSettings, special: Boolean) {
+    fun keyPress(
+        context: Context,
+        view: View?,
+        s: KeyboardSettings,
+        special: Boolean,
+        feature: HapticFeature? = null
+    ) {
         playSound(context, s, special)
         if (!s.hapticsEnabled) return
         runCatching {
@@ -281,8 +299,17 @@ object HapticsEngine {
                 view?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                 return
             }
-            val boost = s.strongSpecialKeys && special
+            val resolvedFeature = feature ?: if (special) HapticFeature.SPACE else HapticFeature.KEY
+            val hasExplicit = s.hasExplicitVibration(resolvedFeature)
+            val amp = s.vibrationFor(resolvedFeature)
+            if (amp <= 0f) return
+            val boost = !hasExplicit && s.strongSpecialKeys && special
             val q = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+            if (hasExplicit) {
+                val d = s.vibrationMs.toLong().coerceIn(1L, 1000L)
+                oneShot(v, d, amp.toInt())
+                return
+            }
             when (HapticMode.fromId(s.hapticMode)) {
                 HapticMode.CLICK -> if (q) play(v,
                     VibrationEffect.createPredefined(if (boost) VibrationEffect.EFFECT_HEAVY_CLICK else VibrationEffect.EFFECT_CLICK)
@@ -294,31 +321,38 @@ object HapticsEngine {
                     VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
                 ) else oneShot(v, 28L, 255)
                 HapticMode.CUSTOM -> {
-                    val d = s.vibrationMs.toLong().coerceIn(1L, 100L)
-                    val a = s.vibrationAmplitude.toInt().coerceIn(1, 255)
-                    oneShot(v, if (boost) (d * 1.3f).toLong() else d, if (boost) (a * 1.25f).toInt() else a)
+                    val d = s.vibrationMs.toLong().coerceIn(1L, 1000L)
+                    val a = amp.toInt().coerceIn(1, 255)
+                    oneShot(v, if (boost) (d * 1.3f).toLong() else d, a)
                 }
             }
         }
     }
 
-    fun tick(context: Context, view: View?, s: KeyboardSettings) {
+    fun tick(context: Context, view: View?, s: KeyboardSettings, feature: HapticFeature = HapticFeature.SUGGESTION) {
         if (!s.hapticsEnabled) return
         runCatching {
             val v = motor(context)
             if (v != null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val hasExplicit = s.hasExplicitVibration(feature)
+                val amp = s.vibrationFor(feature)
+                if (amp <= 0f) return
+                if (hasExplicit) {
+                    oneShot(v, (s.vibrationMs * 0.65f).toLong().coerceIn(1L, 1000L), amp.toInt())
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     play(v, VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
-                } else oneShot(v, 7L, 80)
+                } else oneShot(v, 7L, amp.toInt().coerceIn(1, 255))
             } else view?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         }
     }
 
     fun release(context: Context, s: KeyboardSettings) {
         if (!s.hapticsEnabled || !s.vibrateOnRelease) return
+        val amp = s.vibrationFor(HapticFeature.RELEASE)
+        if (amp <= 0f) return
         runCatching {
             val v = motor(context) ?: return
-            oneShot(v, (s.vibrationMs * 0.45f).toLong(), (s.vibrationAmplitude * 0.5f).toInt())
+            oneShot(v, (s.vibrationMs * 0.45f).toLong(), amp.toInt())
         }
     }
 
@@ -332,7 +366,7 @@ object HapticsEngine {
 
     private fun oneShot(v: Vibrator, duration: Long, amplitude: Int) {
         runCatching {
-            val d = duration.coerceIn(1L, 100L)
+            val d = duration.coerceIn(1L, 1000L)
             val a = if (amplitudeControl) amplitude.coerceIn(1, 255) else VibrationEffect.DEFAULT_AMPLITUDE
             play(v, VibrationEffect.createOneShot(d, a))
         }

@@ -1237,13 +1237,14 @@ private fun EFill(path: List<String>, field: String, title: String) {
                     colors.forEachIndexed { i, c ->
                         Box(Modifier.clickable { picking = i }) { ColorSwatch(c) }
                     }
+                    val stopBtnBg = lerp(cs.secondaryContainer, cs.onSecondaryContainer, 0.14f)
                     if (kind != "solid" && colors.size < 6) {
-                        Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(cs.secondaryContainer).clickable {
+                        Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(stopBtnBg).clickable {
                             write(kind, colors + (colors.lastOrNull() ?: 0xFFFFFFFF.toInt()))
                         }, contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Add, null, tint = cs.onSecondaryContainer) }
                     }
                     if (kind != "solid" && colors.size > 2) {
-                        Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(cs.secondaryContainer).clickable {
+                        Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(stopBtnBg).clickable {
                             write(kind, colors.dropLast(1))
                         }, contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Remove, null, tint = cs.onSecondaryContainer) }
                     }

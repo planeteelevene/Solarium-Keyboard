@@ -271,7 +271,7 @@ private class TranslateLang(val code: String, val name: String, val sub: String)
 
 /** Свои языки, потом разновидности английского, потом все остальные языки приложения по алфавиту. */
 private fun translateLanguages(settings: KeyboardSettings): Triple<List<TranslateLang>, List<TranslateLang>, List<TranslateLang>> {
-    fun of(l: KeyboardLanguage) = TranslateLang(l.id, l.spaceLabel.substringBefore(" · "), l.displayTitle().substringBefore(" ("))
+    fun of(l: KeyboardLanguage) = TranslateLang(l.id, l.activeDisplayLabel().substringBefore(" · "), l.displayTitle())
     val english = EnglishVariants.LIST.map { (code, name, sub) -> TranslateLang(code, name, tr(sub)) }
     val mine = Languages.enabled(settings).filter { !it.id.startsWith("en-") && it.id != "en" }.map(::of)
     val mineIds = mine.map { it.code }.toSet()
@@ -312,9 +312,8 @@ internal fun TranslatorBar(state: KeyboardState, actions: KeyboardActions, setti
     val target = settings.translateTarget
     val groups = remember(settings.languages, Languages.extra) { translateLanguages(settings) }
     val targetName = remember(target, groups) {
-        (groups.second + groups.first + groups.third).firstOrNull { it.code == target }?.let { l ->
-            if (l.code.startsWith("en")) "EN" + l.code.removePrefix("en").uppercase() else l.name
-        } ?: target.uppercase()
+        (groups.second + groups.first + groups.third).firstOrNull { it.code.equals(target, ignoreCase = true) }?.name
+            ?: target.uppercase()
     }
     var pick by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
@@ -2278,6 +2277,20 @@ internal fun AiWriteBar(state: KeyboardState, actions: KeyboardActions, palette:
     ) {
         AnimatedVisibility(state.aiCanUndo, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
             AiChip("↶", tr("Undo"), false, true, palette, font) { actions.aiTool("undo") }
+        }
+        AnimatedVisibility(state.aiCanRetry && !state.aiBusy, enter = fadeIn() + expandHorizontally(), exit = fadeOut() + shrinkHorizontally()) {
+            AiChip("↻", tr("Retry"), false, true, palette, font) { actions.aiTool("retry") }
+        }
+        if (state.aiStatusMessage.isNotBlank() && !state.aiBusy) {
+            Text(
+                state.aiStatusMessage,
+                color = palette.muted,
+                fontFamily = font,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 6.dp).widthIn(max = 180.dp)
+            )
         }
         for (task in AiTask.TOOLS) {
             AiChip(task.icon, tr(task.title), state.aiTask == task.id, task == AiTask.PROOFREAD, palette, font) { actions.aiTool(task.id) }

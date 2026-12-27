@@ -146,6 +146,7 @@ object FontRepository {
     private var custom: FontFamily? = null
     private var customAppVersion = -1L
     private var customApp: FontFamily? = null
+    private val savedFontsCache = ConcurrentHashMap<String, FontFamily>()
 
     fun resolve(context: Context, s: KeyboardSettings): FontFamily =
         resolveByStyle(context, s.fontStyle, s.customFontVersion, isApp = false)
@@ -154,14 +155,25 @@ object FontRepository {
         if (s.separateAppFont) resolveByStyle(context, s.appFontStyle, s.appCustomFontVersion, isApp = true)
         else resolve(context, s)
 
-    private fun resolveByStyle(context: Context, style: String, version: Long, isApp: Boolean): FontFamily = when (style) {
-        "SYSTEM" -> FontFamily.SansSerif
-        "SERIF" -> FontFamily.Serif
-        "MONOSPACE" -> FontFamily.Monospace
-        "PIXEL" -> pixel
-        "QILKA" -> qilka(context) ?: bundled(context) ?: FontFamily.SansSerif
-        "CUSTOM" -> (if (isApp) customApp(context, version) else custom(context, version)) ?: bundled(context) ?: FontFamily.SansSerif
+    private fun resolveByStyle(context: Context, style: String, version: Long, isApp: Boolean): FontFamily = when {
+        style == "SYSTEM" -> FontFamily.SansSerif
+        style == "SERIF" -> FontFamily.Serif
+        style == "MONOSPACE" -> FontFamily.Monospace
+        style == "PIXEL" -> pixel
+        style == "QILKA" -> qilka(context) ?: bundled(context) ?: FontFamily.SansSerif
+        style.startsWith("CUSTOM:") -> savedFont(context, style.removePrefix("CUSTOM:")) ?: bundled(context) ?: FontFamily.SansSerif
+        style == "CUSTOM" -> (if (isApp) customApp(context, version) else custom(context, version)) ?: bundled(context) ?: FontFamily.SansSerif
         else -> bundled(context) ?: FontFamily.SansSerif
+    }
+
+    private fun savedFont(context: Context, fileName: String): FontFamily? {
+        if (fileName.isBlank()) return null
+        savedFontsCache[fileName]?.let { return it }
+        val f = File(File(context.filesDir, KeyboardPrefs.CUSTOM_FONTS_DIR), fileName)
+        if (!f.exists() || f.length() <= 0L) return null
+        return runCatching { FontFamily(AndroidTypeface.createFromFile(f)) }.getOrNull()?.also {
+            savedFontsCache[fileName] = it
+        }
     }
 
     private fun bundled(context: Context): FontFamily? {

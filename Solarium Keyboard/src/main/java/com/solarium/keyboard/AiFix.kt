@@ -174,25 +174,27 @@ object AiFix {
     private val THINK = Regex("(?s)<think>.*?</think>")
 
     private val SYSTEM = """
-        You fix text typed on a phone keyboard. Correct spelling, typos, grammar, punctuation and capitalization.
+        You fix text typed on a phone keyboard. Correct spelling, typos, apostrophes, possessives (e.g. people's, don't),
+        grammar, punctuation and capitalisation. Preserve exact proper-noun and hyphenated casing (e.g. Muhammad-Taha).
         Keep the original language, meaning, tone, slang, emoji, line breaks and formatting. Do not translate,
         shorten, expand, explain or add anything. If the text is already correct, return it unchanged.
         Reply with the corrected text only.
     """.trimIndent()
 
     private val REWRITE = """
-        You are a writing assistant built into a phone keyboard. You get text the user typed and a task.
-        Always answer in the same language as the text (never translate unless the task explicitly asks).
-        Keep names, numbers, links and facts. Fix typos along the way. No quotes around the answer, no comments,
-        no explanations, no alternatives. Reply with the resulting text only.
+        You are a sharp writing assistant built into a phone keyboard. You receive text the user typed, optional
+        preceding context, and a task. Always answer in the same language and register as the text (never translate
+        unless the task explicitly asks). Preserve names, exact casing, numbers, links, and facts. Fix typos,
+        apostrophes and punctuation naturally. No quotes around the answer, no comments, no explanations,
+        no alternatives. Reply with the resulting text only.
     """.trimIndent()
 
     private val CUSTOM = """
-        You are a writing assistant built into a phone keyboard. Follow the user's instruction. If text is given,
-        apply the instruction to that text (edit, rewrite, translate, reply to it, whatever is asked); if no text is
-        given, write what the instruction asks for. Use the language of the text, or of the instruction if there is
-        no text, unless the instruction asks otherwise. Reply with the resulting text only, without quotes,
-        comments or explanations.
+        You are a sharp writing assistant built into a phone keyboard. Follow the user's instruction accurately.
+        If text is given, apply the instruction to that text (edit, rewrite, translate, reply to it, or expand it);
+        if no text is given, write what the instruction asks for. Use optional preceding context to stay coherent
+        with the conversation. Use the language of the text, or of the instruction if there is no text, unless the
+        instruction asks otherwise. Reply with the resulting text only, without quotes, comments or explanations.
     """.trimIndent()
 
     private val DICTATION = """
@@ -225,13 +227,19 @@ object AiFix {
         keys.custom.forEach { add(AiTarget(AiProvider.CUSTOM, it)) }
     }.distinct()
 
+    /** Set whenever a call had to fall back from the preferred provider to a secondary one. */
+    @Volatile var lastStatusNote: String = ""
+        private set
+
     /**
      * Any task of the “AI” panel. Everything except proofreading needs key-based AI: first the service chosen
      * in the settings, then any other one with a key.
      */
     suspend fun run(
-        context: Context, text: String, keys: AiKeys, lang: String, task: AiTask, instruction: String = ""
+        context: Context, text: String, keys: AiKeys, lang: String, task: AiTask, instruction: String = "",
+        contextBefore: String = ""
     ): Result<Pair<String, AiTarget>> = withContext(Dispatchers.IO) {
+        lastStatusNote = ""
         if (task == AiTask.PROOFREAD) return@withContext fix(context, text, keys, lang)
         if (text.isBlank() && task != AiTask.CUSTOM) return@withContext Result.failure(IllegalArgumentException(tr("No text")))
         if (text.length > MAX_CHARS) return@withContext Result.failure(IllegalArgumentException(tr("The text is too long")))
@@ -239,15 +247,18 @@ object AiFix {
         if (order.isEmpty()) {
             return@withContext Result.failure(IllegalStateException(tr("Needs an AI key: Settings → Typing → Gemini key (free)")))
         }
+        val ctxSnippet = contextBefore.trim().takeLast(600).takeIf { it.isNotEmpty() && !text.contains(it) }
+        val contextBlock = if (ctxSnippet != null) "Recent context:\n$ctxSnippet\n\n" else ""
         val (system, user) = when (task) {
-            AiTask.CUSTOM -> CUSTOM to (if (text.isBlank()) "Instruction: $instruction" else "Instruction: $instruction\n\nText:\n$text")
+            AiTask.CUSTOM -> CUSTOM to (if (text.isBlank()) "${contextBlock}Instruction: $instruction" else "${contextBlock}Instruction: $instruction\n\nText:\n$text")
             AiTask.DICTATION -> DICTATION to text
-            else -> REWRITE to "Task: ${task.prompt}\n\nText:\n$text"
+            else -> REWRITE to "${contextBlock}Task: ${task.prompt}\n\nText:\n$text"
         }
         var last: Throwable? = null
-        for (p in order) {
+        for ((idx, p) in order.withIndex()) {
             try {
                 val out = ask(p, system, user, keys)
+                if (idx > 0) lastStatusNote = tr("Switched to {0} after {1} failed", p.title, order.first().title)
                 return@withContext Result.success((if (task == AiTask.CONTINUE) out.trimEnd() else out.trim()) to p)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -313,9 +324,10 @@ object AiFix {
         }
     }
 
-    /** The corrected text and who corrected it, or an understandable error. lang — the keyboard language's code (ru, en, …). */
+    /** The corrected text and who corrected it, or an understandable error. lang — the keyboard language's code (en, de, …). */
     suspend fun fix(context: Context, text: String, keys: AiKeys, lang: String): Result<Pair<String, AiTarget>> =
         withContext(Dispatchers.IO) {
+            lastStatusNote = ""
             if (text.isBlank()) return@withContext Result.failure(IllegalArgumentException(tr("No text")))
             if (text.length > MAX_CHARS) return@withContext Result.failure(IllegalArgumentException(tr("The text is too long")))
             val order = when (keys.provider) {
@@ -324,14 +336,20 @@ object AiFix {
                 else -> listOf(AiTarget(keys.provider))
             }
             var last: Throwable? = null
+            var degradedFrom: AiTarget? = null
             for (p in order) {
                 try {
-                    return@withContext Result.success(run(p, context, text, keys, lang) to p)
+                    val out = run(p, context, text, keys, lang)
+                    if (degradedFrom != null && p.provider == AiProvider.LANGUAGETOOL) {
+                        lastStatusNote = tr("Used LanguageTool (fallback)")
+                    }
+                    return@withContext Result.success(out to p)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Throwable) {
                     // in “Auto” — on to the next service (a network, quota or server error with one does not hinder the others);
                     // with an explicit choice — show the reason
+                    if (degradedFrom == null && p.provider != AiProvider.NANO) degradedFrom = p
                     last = if (e is Skip || e is IllegalStateException) e else IllegalStateException(e.message ?: e.javaClass.simpleName)
                     if (keys.provider != AiProvider.AUTO) break
                 }
@@ -473,12 +491,12 @@ object AiFix {
 
     // ------------------------------------------------------------------ Gemini API, OpenAI, Groq (HTTP)
 
-    private fun post(url: String, body: JSONObject, headers: Map<String, String>, name: String): JSONObject {
+    private fun post(url: String, body: JSONObject, headers: Map<String, String>, name: String, attempt: Int = 0): JSONObject {
         val conn = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = 10000
-            readTimeout = 30000
+            connectTimeout = 8000
+            readTimeout = 20000
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
         }
@@ -490,6 +508,10 @@ object AiFix {
             val detail = runCatching {
                 JSONObject(raw).let { o -> o.optJSONObject("error")?.optString("message") ?: o.optString("message") }
             }.getOrNull().orEmpty().take(160)
+            if (code in listOf(502, 503, 504) && attempt == 0) {
+                conn.disconnect()
+                return post(url, body, headers, name, attempt + 1)
+            }
             when {
                 code == 401 || code == 403 || (code == 400 && raw.contains("API_KEY_INVALID")) ->
                     throw IllegalStateException(tr("Invalid {0} key", name))
@@ -499,6 +521,10 @@ object AiFix {
             }
             return JSONObject(raw)
         } catch (e: java.io.IOException) {
+            if (attempt == 0) {
+                conn.disconnect()
+                return post(url, body, headers, name, attempt + 1)
+            }
             throw IllegalStateException(tr("Can't reach the server"))
         } finally {
             conn.disconnect()

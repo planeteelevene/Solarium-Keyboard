@@ -1073,11 +1073,11 @@ object Translator {
 object EnglishVariants {
     /** Code → (name, region). "en" — American, as the service returns it. */
     val LIST: List<Triple<String, String, String>> = listOf(
-        Triple("en", "English (UK)", "UK"),
-        Triple("en-GB", "English", "United Kingdom"),
-        Triple("en-AU", "English", "Australia"),
-        Triple("en-CA", "English", "Canada"),
-        Triple("en-IN", "English", "India")
+        Triple("en-GB", "English (UK)", "United Kingdom"),
+        Triple("en", "English (US)", "United States"),
+        Triple("en-AU", "English (AU)", "Australia"),
+        Triple("en-CA", "English (CA)", "Canada"),
+        Triple("en-IN", "English (IN)", "India")
     )
 
     /** What to call the AI variant; null — American English, as returned by the translation service itself. */

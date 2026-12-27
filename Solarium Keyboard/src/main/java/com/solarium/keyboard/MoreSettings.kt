@@ -1131,26 +1131,43 @@ internal fun LangLayoutDialog(lang: KeyboardLanguage, onDismiss: () -> Unit) {
                     OutlinedTextField(search, { search = it }, label = { Text(tr("Layout or language name")) },
                         singleLine = true, modifier = Modifier.fillMaxWidth())
                     if (query.isNotEmpty() && choices.isEmpty() && presets.isEmpty()) Text(tr("Nothing found"))
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
-                        if (query.isEmpty()) item {
-                            ListItem(
-                                headlineContent = { Text(tr("Language default")) },
-                                modifier = Modifier.clickable { fill(original.rows) }
-                            )
+                    val layoutListState = androidx.compose.foundation.lazy.rememberLazyListState()
+                    val showDefault = query.isEmpty()
+                    val totalLayoutItems = (if (showDefault) 1 else 0) + presets.size + choices.size
+                    Box(Modifier.fillMaxWidth().heightIn(max = 300.dp)) {
+                        LazyColumn(state = layoutListState, modifier = Modifier.fillMaxWidth()) {
+                            if (showDefault) item {
+                                ListItem(
+                                    headlineContent = { Text(tr("Language default")) },
+                                    modifier = Modifier.clickable { fill(original.rows) }
+                                )
+                            }
+                            items(presets) { (name, rows) ->
+                                ListItem(
+                                    headlineContent = { Text(name) },
+                                    modifier = Modifier.clickable { fill(rows.map(Languages::parseRowText)) }
+                                )
+                            }
+                            items(choices, key = { it.id }) { choice ->
+                                ListItem(
+                                    headlineContent = { Text(choice.displayTitle()) },
+                                    supportingContent = { Text(choice.rows.first().take(6).joinToString(" ")) },
+                                    modifier = Modifier.clickable { fill(choice.rows) }
+                                )
+                            }
                         }
-                        items(presets) { (name, rows) ->
-                            ListItem(
-                                headlineContent = { Text(name) },
-                                modifier = Modifier.clickable { fill(rows.map(Languages::parseRowText)) }
-                            )
-                        }
-                        items(choices, key = { it.id }) { choice ->
-                            ListItem(
-                                headlineContent = { Text(choice.displayTitle()) },
-                                supportingContent = { Text(choice.rows.first().take(6).joinToString(" ")) },
-                                modifier = Modifier.clickable { fill(choice.rows) }
-                            )
-                        }
+                        ConditionalLazyFastScrollbar(
+                            listState = layoutListState,
+                            totalItems = totalLayoutItems,
+                            letterForIndex = { idx ->
+                                val afterDefault = if (showDefault) idx - 1 else idx
+                                when {
+                                    afterDefault < 0 -> null
+                                    afterDefault < presets.size -> presets[afterDefault].first
+                                    else -> choices.getOrNull(afterDefault - presets.size)?.displayTitle()
+                                }
+                            }
+                        )
                     }
                 }
             },
@@ -1221,6 +1238,16 @@ internal fun MyWordsPage(settings: KeyboardSettings) {
     val shownShortcuts = remember(shortcuts, q) {
         if (q.isBlank()) shortcuts.entries.sortedBy { it.key }
         else shortcuts.entries.filter { (s, p) -> s.contains(q, true) || p.contains(q, true) }.sortedBy { it.key }
+    }
+    val fastScrollLetters = LocalFastScrollLetters.current
+    LaunchedEffect(shownWords, shownShortcuts) {
+        fastScrollLetters.value = buildList {
+            addAll(shownWords.sortedBy { it.lowercase() })
+            addAll(shownShortcuts.map { it.key })
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { fastScrollLetters.value = emptyList() }
     }
     val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) scope.launch {

@@ -808,9 +808,24 @@ object WordPredictorEngine {
         "whatll" to "what'll", "wholl" to "who'll", "whod" to "who'd",
         "couldve" to "could've", "wouldve" to "would've", "shouldve" to "should've",
         "mightve" to "might've", "mustve" to "must've", "maam" to "ma'am",
-        "definately" to "definitely",
-        "seperate" to "separate", "occured" to "occurred", "untill" to "until",
-        "wierd" to "weird", "beleive" to "believe", "goverment" to "government",
+        "childrens" to "children's", "womens" to "women's", "mens" to "men's",
+        "everyones" to "everyone's", "someones" to "someone's", "anyones" to "anyone's",
+        "nobodys" to "nobody's", "everybodys" to "everybody's", "somebodys" to "somebody's",
+        "anybodys" to "anybody's", "todays" to "today's", "tomorrows" to "tomorrow's",
+        "yesterdays" to "yesterday's",
+        "definately" to "definitely", "definitly" to "definitely",
+        "seperate" to "separate", "occured" to "occurred", "occurence" to "occurrence",
+        "untill" to "until", "wierd" to "weird", "beleive" to "believe",
+        "goverment" to "government", "accomodate" to "accommodate", "acommodate" to "accommodate",
+        "embarass" to "embarrass", "necesary" to "necessary", "neccessary" to "necessary",
+        "recomend" to "recommend", "reccomend" to "recommend", "calender" to "calendar",
+        "collegue" to "colleague", "concious" to "conscious", "existance" to "existence",
+        "foriegn" to "foreign", "gaurantee" to "guarantee", "guarentee" to "guarantee",
+        "independant" to "independent", "maintainance" to "maintenance", "mischevious" to "mischievous",
+        "noticable" to "noticeable", "ocasionally" to "occasionally", "parrallel" to "parallel",
+        "posession" to "possession", "priveleged" to "privileged", "pronounciation" to "pronunciation",
+        "rythm" to "rhythm", "suprise" to "surprise", "vaccuum" to "vacuum",
+        "alright" to "all right", "wich" to "which", "becuz" to "because", "probly" to "probably",
         "alot" to "a lot", "thankyou" to "thank you", "goodnight" to "good night",
         "goodmorning" to "good morning", "ofcourse" to "of course", "rightnow" to "right now",
         "atleast" to "at least", "aswell" to "as well", "incase" to "in case", "infront" to "in front"
@@ -1889,13 +1904,17 @@ object WordPredictorEngine {
      * раньше одной отмены исправления ⌫ хватало, чтобы опечатка навсегда перестала исправляться.
      */
     const val LEARNED_TYPO = 8
+    /** Opt-in continuous learning: stick accepted corrections and newly typed words much sooner. */
+    @Volatile var continuousLearning: Boolean = false
     private val typoLike = ConcurrentHashMap<String, Boolean>()
 
     /** Слово выучено: набрано достаточно раз (опечатке частого слова — заметно больше). */
     private fun learned(lang: KeyboardLanguage, lower: String): Boolean {
         val n = userCount(lang, lower)
-        if (n < LEARNED) return false
-        return n >= LEARNED_TYPO || !looksLikeTypo(lang, lower)
+        val baseThreshold = if (continuousLearning) 1 else LEARNED
+        val typoThreshold = if (continuousLearning) 2 else LEARNED_TYPO
+        if (n < baseThreshold) return false
+        return n >= typoThreshold || !looksLikeTypo(lang, lower)
     }
 
     /** В одной правке (другая буква, лишняя/пропущенная буква, перестановка) от частого слова словаря. */
@@ -2631,6 +2650,35 @@ object WordPredictorEngine {
         (if (normal) Typo.keepNormal else Typo.keepSafe) + Typo.keepPerChar * max(0, len - 4)
 
     /**
+     * Heuristic detector for garbled or gibberish English tokens (missing vowels, long consonant runs,
+     * tripled/repeated character bursts, or near-nonsense slips) so aggressive recovery can kick in.
+     */
+    private fun isGibberishOrSevereTypo(lower: String, lang: KeyboardLanguage): Boolean {
+        if (lower.length < 3) return false
+        val letters = lower.filter { it.isLetter() }
+        if (letters.length < 3) return false
+        // Repeated-letter bursts (e.g. "hellooo", "plss", "aaab")
+        if (collapseRepeats(letters) != letters && letters.length >= 4) {
+            var run = 1
+            for (i in 1 until letters.length) {
+                run = if (letters[i] == letters[i - 1]) run + 1 else 1
+                if (run >= 3) return true
+            }
+        }
+        if (lang.baseId == "en") {
+            val vowels = "aeiouy"
+            val vowelCount = letters.count { it in vowels }
+            if (vowelCount == 0 && letters.length >= 4) return true
+            var consRun = 0
+            for (ch in letters) {
+                consRun = if (ch in vowels) 0 else consRun + 1
+                if (consRun >= 4) return true
+            }
+        }
+        return false
+    }
+
+    /**
      * Автоисправление незнакомого слова: лучший вариант по сумме «цена опечатки + редкость − контекст»,
      * если он вероятнее, чем «это не опечатка, а незнакомое слово». Касания учитываются — промах у края
      * клавиши исправляется уверенно, а точное попадание почти никогда.
@@ -2671,7 +2719,28 @@ object WordPredictorEngine {
         val best = cands.firstOrNull()
         val split = if (hasApostrophe) null else splitWords(normLower, lang, normal)
         if (split != null && split.second <= min(keep, unfinished) && (best == null || split.second < best.score)) return split.first
-        if (best == null || best.score > keep) return null
+        if (best == null || best.score > keep) {
+            // Aggressive rubbish / gibberish recovery in NORMAL mode: when an unknown token looks
+            // garbled (no vowels, long consonant cluster, repeat bursts, or extreme typo), recover
+            // the closest valid word or split phrase on spacebar instead of leaving raw rubbish.
+            if (normal && len >= 3 && !isPersonal(lang, normLower) && !learned(lang, normLower)) {
+                val gibberish = isGibberishOrSevereTypo(normLower, lang)
+                val recoveryBudget = keep + if (gibberish) 4.5f else 2.2f
+                val recoveryBest = nearWords(normLower, lang, recoveryBudget, 2, prev, touches)
+                    .firstOrNull { cand ->
+                        !(hasApostrophe && !cand.word.any(::isApostrophe) && stripApostrophes(cand.word) == strippedTyped)
+                    }
+                if (recoveryBest != null && (gibberish || recoveryBest.score <= keep + 1.5f)) {
+                    confident[uKey(lang, normLower)] = true
+                    return recoveryBest.word
+                }
+                if (split != null && gibberish) {
+                    confident[uKey(lang, normLower)] = true
+                    return split.first
+                }
+            }
+            return null
+        }
         // дописывание наугад: «зна» может быть и «знаю», и «знал», и «знак» — не выбираем за человека
         if (best.word.startsWith(normLower) && cands.any { it !== best && it.word.startsWith(normLower) && it.score - best.score < Typo.extAmbiguous }) return null
         val second = cands.getOrNull(1)
@@ -2727,6 +2796,21 @@ object WordPredictorEngine {
     }
 
     /** Исправление из таблицы частых ошибок (встроенной и из словаря языка). */
+    private val EN_PLURAL_PEOPLES_MODIFIERS = setOf(
+        "indigenous", "native", "many", "different", "ancient", "other", "diverse", "various",
+        "several", "multiple", "local", "tribal", "nomadic", "ethnic", "all", "these", "those",
+        "both", "two", "three", "world", "allied", "conquered", "neighboring", "neighbouring"
+    )
+
+    private fun contextualPossessiveFix(lang: KeyboardLanguage, lower: String, prev: String): String? {
+        if (lang.baseId != "en") return null
+        if (lower == "peoples" && prev !in EN_PLURAL_PEOPLES_MODIFIERS) {
+            if (learned(lang, lower) || isPersonal(lang, lower)) return null
+            return "people's"
+        }
+        return null
+    }
+
     private fun typoFix(lang: KeyboardLanguage, lower: String, cap: Boolean = false): String? {
         val fix = when (lang.baseId) {
             "ru" -> ruTypos[lower]
@@ -2761,6 +2845,7 @@ object WordPredictorEngine {
         val prev = previous.trim().lowercase()
         // частая ошибка написания («пожалуста», «извени») — сразу, если вы сами так не пишете
         val fix = omissionFix(normLower, lang)
+            ?: contextualPossessiveFix(lang, normLower, prev)
             ?: typoFix(lang, normLower, clean.first().isUpperCase())
             ?: if (isKnown(normLower, lang)) rareWordFix(normLower, lang, strength, prev, t) ?: realWordFix(normLower, lang, strength, prev, t)
             else correctionLower(normLower, lang, strength, prev, t)

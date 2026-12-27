@@ -214,6 +214,10 @@ class KeyboardState {
     var aiTask by mutableStateOf("")
     /** Последнюю правку ИИ можно отменить кнопкой на панели. */
     var aiCanUndo by mutableStateOf(false)
+    /** Short status message shown when an AI call falls back or degrades. */
+    var aiStatusMessage by mutableStateOf("")
+    /** True when the last AI request failed and can be retried with one tap. */
+    var aiCanRetry by mutableStateOf(false)
     /** Поле пустое: вместо подсказок — панель функций. */
     var fieldEmpty by mutableStateOf(false)
     /** На пустом поле панель функций убрали кнопкой меню — вместо неё подсказки первого слова. */

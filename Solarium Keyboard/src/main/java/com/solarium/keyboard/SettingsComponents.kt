@@ -52,6 +52,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -601,12 +603,18 @@ internal fun resolveSliderStep(
     }
 }
 
-private fun snapSliderValue(v: Float, range: ClosedFloatingPointRange<Float>, step: Float): Float {
-    val clamped = v.coerceIn(range.start, range.endInclusive)
+private fun snapSliderValue(
+    v: Float,
+    range: ClosedFloatingPointRange<Float>,
+    step: Float,
+    unboundedUpper: Boolean = false
+): Float {
+    val clamped = if (unboundedUpper) v.coerceAtLeast(range.start) else v.coerceIn(range.start, range.endInclusive)
     if (step <= 0f) return clamped
     val snapped = range.start + kotlin.math.round((clamped - range.start) / step) * step
     // Avoid floating-point drift (e.g. 1.0500001f)
-    return ((snapped * 10000f).roundToInt() / 10000f).coerceIn(range.start, range.endInclusive)
+    val rounded = (snapped * 10000f).roundToInt() / 10000f
+    return if (unboundedUpper) rounded.coerceAtLeast(range.start) else rounded.coerceIn(range.start, range.endInclusive)
 }
 
 /**
@@ -625,15 +633,21 @@ internal fun StepperValuePill(
     displayOverride: String? = null,
     pillContainerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     pillContentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
-    stepContainerColor: Color = MaterialTheme.colorScheme.surfaceContainerHighest,
-    stepContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    allowManualInput: Boolean = true
+    stepContainerColor: Color = Color.Unspecified,
+    stepContentColor: Color = Color.Unspecified,
+    allowManualInput: Boolean = true,
+    unboundedUpper: Boolean = false
 ) {
+    val cs = MaterialTheme.colorScheme
+    val resolvedStepBg = if (stepContainerColor != Color.Unspecified) stepContainerColor
+    else lerp(cs.surfaceContainerHighest, cs.onSurface, 0.16f)
+    val resolvedStepFg = if (stepContentColor != Color.Unspecified) stepContentColor
+    else cs.onSurface
     val step = remember(range, steps, explicitStep) { resolveSliderStep(range, format, steps, explicitStep) }
     var editing by remember { mutableStateOf(false) }
-    val clamped = value.coerceIn(range.start, range.endInclusive)
+    val clamped = if (unboundedUpper) value.coerceAtLeast(range.start) else value.coerceIn(range.start, range.endInclusive)
     val canDec = clamped > range.start + 0.0001f
-    val canInc = clamped < range.endInclusive - 0.0001f
+    val canInc = unboundedUpper || clamped < range.endInclusive - 0.0001f
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -643,9 +657,9 @@ internal fun StepperValuePill(
             modifier = Modifier
                 .size(28.dp)
                 .clip(CircleShape)
-                .background(stepContainerColor.copy(alpha = if (canDec) 1f else 0.45f))
+                .background(resolvedStepBg.copy(alpha = if (canDec) 1f else 0.42f))
                 .clickable(enabled = canDec) {
-                    val next = snapSliderValue(clamped - step, range, step)
+                    val next = snapSliderValue(clamped - step, range, step, unboundedUpper)
                     onValueChange(next)
                 },
             contentAlignment = Alignment.Center
@@ -653,7 +667,7 @@ internal fun StepperValuePill(
             Icon(
                 Icons.Rounded.Remove,
                 contentDescription = tr("Decrease"),
-                tint = stepContentColor.copy(alpha = if (canDec) 1f else 0.4f),
+                tint = resolvedStepFg.copy(alpha = if (canDec) 1f else 0.45f),
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -676,9 +690,9 @@ internal fun StepperValuePill(
             modifier = Modifier
                 .size(28.dp)
                 .clip(CircleShape)
-                .background(stepContainerColor.copy(alpha = if (canInc) 1f else 0.45f))
+                .background(resolvedStepBg.copy(alpha = if (canInc) 1f else 0.42f))
                 .clickable(enabled = canInc) {
-                    val next = snapSliderValue(clamped + step, range, step)
+                    val next = snapSliderValue(clamped + step, range, step, unboundedUpper)
                     onValueChange(next)
                 },
             contentAlignment = Alignment.Center
@@ -686,7 +700,7 @@ internal fun StepperValuePill(
             Icon(
                 Icons.Rounded.Add,
                 contentDescription = tr("Increase"),
-                tint = stepContentColor.copy(alpha = if (canInc) 1f else 0.4f),
+                tint = resolvedStepFg.copy(alpha = if (canInc) 1f else 0.45f),
                 modifier = Modifier.size(16.dp)
             )
         }
@@ -716,8 +730,9 @@ internal fun StepperValuePill(
         var text by remember(editing) { mutableStateOf(initialText) }
         fun apply() {
             val typed = text.replace(',', '.').toFloatOrNull() ?: return
-            val raw = (typed / mult).coerceIn(range.start, range.endInclusive)
-            val finalVal = if (steps > 0 || explicitStep > 0f) snapSliderValue(raw, range, step) else raw
+            val raw = if (unboundedUpper) (typed / mult).coerceAtLeast(range.start)
+            else (typed / mult).coerceIn(range.start, range.endInclusive)
+            val finalVal = if (steps > 0 || explicitStep > 0f) snapSliderValue(raw, range, step, unboundedUpper) else raw
             onValueChange(finalVal)
             editing = false
         }
@@ -782,6 +797,8 @@ internal fun SliderItem(
     format: (Float) -> String,
     onCommit: (Float) -> Unit,
     steps: Int = 0,
+    explicitStep: Float = 0f,
+    unboundedUpper: Boolean = false,
     onDrag: ((Float) -> Unit)? = null
 ) {
     if (filterHidden(title)) return
@@ -798,6 +815,8 @@ internal fun SliderItem(
                     range = range,
                     format = format,
                     steps = steps,
+                    explicitStep = explicitStep,
+                    unboundedUpper = unboundedUpper,
                     onValueChange = { v ->
                         local = v
                         onDrag?.invoke(v)
@@ -828,9 +847,14 @@ internal fun SliderItem(
 
 /** Connected M3 Expressive button group: the chosen button becomes a "pill" and wider than its neighbours. */
 @Composable
-internal fun ButtonGroup(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
+internal fun ButtonGroup(
+    options: List<Pair<String, String>>,
+    selected: String,
+    spacing: Dp = ButtonGroupDefaults.ConnectedSpaceBetween,
+    onSelect: (String) -> Unit
+) {
     // connected button group from M3 Expressive: the outer buttons are rounded outside, the chosen one becomes a "pill"
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing)) {
         options.forEachIndexed { i, (id, label) ->
             ToggleButton(
                 checked = id == selected,
@@ -857,15 +881,26 @@ internal fun ChoiceItem(
     options: List<Pair<String, String>>,
     selected: String,
     shape: Shape? = null,
+    compactChips: Boolean = false,
     onSelect: (String) -> Unit
 ) {
     if (filterHidden(title, subtitle)) return
     GroupItem(title = title, shape = shape) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(
+            Modifier.padding(if (compactChips) 14.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactChips) 8.dp else 12.dp)
+        ) {
             ItemTitle(icon, title, subtitle)
-            // too many options to fit in one row — two per row
-            if (options.size > 4) options.chunked(2).forEach { ButtonGroup(it, selected, onSelect) }
-            else ButtonGroup(options, selected, onSelect)
+            if (compactChips) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    if (options.size > 4) options.chunked(2).forEach { ButtonGroup(it, selected, spacing = 3.dp, onSelect = onSelect) }
+                    else ButtonGroup(options, selected, spacing = 3.dp, onSelect = onSelect)
+                }
+            } else {
+                // too many options to fit in one row — two per row
+                if (options.size > 4) options.chunked(2).forEach { ButtonGroup(it, selected, onSelect = onSelect) }
+                else ButtonGroup(options, selected, onSelect = onSelect)
+            }
         }
     }
 }
@@ -1385,5 +1420,251 @@ internal fun LanguageImportActions(onImported: (List<KeyboardLanguage>) -> Unit)
             },
             dismissButton = { TextButton(onClick = { paste = false }) { Text(tr("Cancel")) } }
         )
+    }
+}
+
+// --------------------------------------------------------------------------- conditional draggable fast scrollbar
+
+/**
+ * Shared state holder allowing pages inside the main settings scroll container (such as My dictionary)
+ * to supply a live section letter bubble while the user drags the fast-scroll thumb.
+ */
+internal val LocalFastScrollLetters = compositionLocalOf<MutableState<List<String>>> {
+    error("LocalFastScrollLetters not provided")
+}
+
+/**
+ * Sleek, borderless vertical fast-scroll thumb for [ScrollState] containers.
+ * Hidden whenever content fits within the viewport threshold; fades in on scroll/drag
+ * and auto-hides after idle. Supports dragging to scrub rapidly with an optional letter bubble.
+ */
+@Composable
+internal fun BoxScope.ConditionalFastScrollbar(
+    scrollState: ScrollState,
+    topPadding: Dp = 0.dp,
+    bottomPadding: Dp = 0.dp,
+    letters: List<String> = emptyList(),
+    viewportThresholdPx: Int = 80
+) {
+    val maxScroll = scrollState.maxValue
+    if (maxScroll <= viewportThresholdPx) return
+
+    val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    var dragging by remember { mutableStateOf(false) }
+    var visible by remember { mutableStateOf(false) }
+
+    LaunchedEffect(scrollState.isScrollInProgress, dragging) {
+        if (scrollState.isScrollInProgress || dragging) {
+            visible = true
+        } else {
+            delay(1200L)
+            visible = false
+        }
+    }
+
+    val alpha by animateFloatAsState(
+        targetValue = if (visible || dragging) 1f else 0f,
+        animationSpec = tween(durationMillis = if (visible || dragging) 140 else 320),
+        label = "fastScrollAlpha"
+    )
+    val thumbWidth by animateDpAsState(
+        targetValue = if (dragging) 8.dp else 5.dp,
+        animationSpec = tween(140),
+        label = "fastScrollWidth"
+    )
+
+    val fraction = (scrollState.value.toFloat() / maxScroll.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val activeLetter = remember(fraction, letters) {
+        if (letters.isEmpty()) null
+        else {
+            val idx = (fraction * (letters.size - 1)).roundToInt().coerceIn(0, letters.lastIndex)
+            letters[idx].firstOrNull()?.uppercaseChar()?.toString()
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .align(Alignment.CenterEnd)
+            .fillMaxHeight()
+            .padding(top = topPadding + 6.dp, bottom = bottomPadding + 6.dp, end = 2.dp)
+            .width(32.dp)
+    ) {
+        val density = LocalDensity.current
+        val trackHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val thumbHeightDp = 44.dp
+        val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
+        val usablePx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
+        val thumbOffsetY = usablePx * fraction
+
+        if (dragging && activeLetter != null) {
+            Surface(
+                shape = CircleShape,
+                color = cs.primaryContainer,
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .offset { IntOffset(x = (-54.dp.roundToPx()), y = thumbOffsetY.roundToInt()) }
+                    .size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = activeLetter,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = cs.onPrimaryContainer
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { this.alpha = alpha }
+                .pointerInput(maxScroll, usablePx) {
+                    detectVerticalDragGestures(
+                        onDragStart = { offset ->
+                            dragging = true
+                            val f = ((offset.y - thumbHeightPx / 2f) / usablePx).coerceIn(0f, 1f)
+                            scope.launch { scrollState.scrollTo((f * maxScroll).roundToInt()) }
+                        },
+                        onDragEnd = { dragging = false },
+                        onDragCancel = { dragging = false },
+                        onVerticalDrag = { change, _ ->
+                            change.consume()
+                            val f = ((change.position.y - thumbHeightPx / 2f) / usablePx).coerceIn(0f, 1f)
+                            scope.launch { scrollState.scrollTo((f * maxScroll).roundToInt()) }
+                        }
+                    )
+                }
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset { IntOffset(x = 0, y = thumbOffsetY.roundToInt()) }
+                    .width(thumbWidth)
+                    .height(thumbHeightDp)
+                    .clip(CircleShape)
+                    .background(if (dragging) cs.primary.copy(alpha = 0.88f) else cs.onSurfaceVariant.copy(alpha = 0.42f))
+            )
+        }
+    }
+}
+
+/**
+ * Sleek, borderless vertical fast-scroll thumb for [LazyListState] pickers and long lists.
+ * Hidden automatically when all items fit inside the viewport.
+ */
+@Composable
+internal fun BoxScope.ConditionalLazyFastScrollbar(
+    listState: LazyListState,
+    totalItems: Int,
+    letterForIndex: ((Int) -> String?)? = null
+) {
+    val canScroll by remember {
+        derivedStateOf { listState.canScrollForward || listState.canScrollBackward }
+    }
+    if (!canScroll || totalItems <= 1) return
+
+    val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    var dragging by remember { mutableStateOf(false) }
+    var visible by remember { mutableStateOf(false) }
+
+    LaunchedEffect(listState.isScrollInProgress, dragging) {
+        if (listState.isScrollInProgress || dragging) {
+            visible = true
+        } else {
+            delay(1200L)
+            visible = false
+        }
+    }
+
+    val alpha by animateFloatAsState(
+        targetValue = if (visible || dragging) 1f else 0f,
+        animationSpec = tween(durationMillis = if (visible || dragging) 140 else 320),
+        label = "lazyFastScrollAlpha"
+    )
+    val thumbWidth by animateDpAsState(
+        targetValue = if (dragging) 8.dp else 5.dp,
+        animationSpec = tween(140),
+        label = "lazyFastScrollWidth"
+    )
+
+    val visibleCount = listState.layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
+    val maxIndex = (totalItems - visibleCount).coerceAtLeast(1)
+    val fraction = (listState.firstVisibleItemIndex.toFloat() / maxIndex).coerceIn(0f, 1f)
+    val activeLetter = remember(listState.firstVisibleItemIndex, totalItems) {
+        letterForIndex?.invoke(listState.firstVisibleItemIndex.coerceIn(0, (totalItems - 1).coerceAtLeast(0)))
+            ?.firstOrNull()?.uppercaseChar()?.toString()
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .align(Alignment.CenterEnd)
+            .fillMaxHeight()
+            .padding(top = 4.dp, bottom = 4.dp, end = 2.dp)
+            .width(28.dp)
+    ) {
+        val density = LocalDensity.current
+        val trackHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
+        val thumbHeightDp = 36.dp
+        val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
+        val usablePx = (trackHeightPx - thumbHeightPx).coerceAtLeast(1f)
+        val thumbOffsetY = usablePx * fraction
+
+        if (dragging && activeLetter != null) {
+            Surface(
+                shape = CircleShape,
+                color = cs.primaryContainer,
+                shadowElevation = 4.dp,
+                modifier = Modifier
+                    .offset { IntOffset(x = (-48.dp.roundToPx()), y = thumbOffsetY.roundToInt()) }
+                    .size(34.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(
+                        text = activeLetter,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = cs.onPrimaryContainer
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { this.alpha = alpha }
+                .pointerInput(totalItems, usablePx) {
+                    detectVerticalDragGestures(
+                        onDragStart = { offset ->
+                            dragging = true
+                            val f = ((offset.y - thumbHeightPx / 2f) / usablePx).coerceIn(0f, 1f)
+                            val target = (f * maxIndex).roundToInt().coerceIn(0, (totalItems - 1).coerceAtLeast(0))
+                            scope.launch { listState.scrollToItem(target) }
+                        },
+                        onDragEnd = { dragging = false },
+                        onDragCancel = { dragging = false },
+                        onVerticalDrag = { change, _ ->
+                            change.consume()
+                            val f = ((change.position.y - thumbHeightPx / 2f) / usablePx).coerceIn(0f, 1f)
+                            val target = (f * maxIndex).roundToInt().coerceIn(0, (totalItems - 1).coerceAtLeast(0))
+                            scope.launch { listState.scrollToItem(target) }
+                        }
+                    )
+                }
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset { IntOffset(x = 0, y = thumbOffsetY.roundToInt()) }
+                    .width(thumbWidth)
+                    .height(thumbHeightDp)
+                    .clip(CircleShape)
+                    .background(if (dragging) cs.primary.copy(alpha = 0.88f) else cs.onSurfaceVariant.copy(alpha = 0.42f))
+            )
+        }
     }
 }
