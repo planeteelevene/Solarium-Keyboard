@@ -2,7 +2,7 @@
   "id": "builtin.navigation",
   "name": "Edit",
   "version": "1.0",
-  "author": "Expressive Keyboard",
+  "author": "Solarium Keyboard",
   "description": "Selection, copy, paste, undo and cursor movement",
   "icon": "✂️",
   "actions": [

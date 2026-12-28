@@ -2,7 +2,7 @@
   "id": "builtin.classic",
   "name": "Classic",
   "version": "2.1",
-  "author": "Expressive Keyboard",
+  "author": "Solarium Keyboard",
   "description": "A familiar neutral keyboard: white keys on a grey background, a blue Enter, a light shadow. No Material You colours, in light and dark themes.",
   "icon": "⌨️",
   "enabledByDefault": true,

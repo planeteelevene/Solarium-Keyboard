@@ -516,9 +516,13 @@ class VoiceInput(
     private val onResult: (String) -> Unit,
     private val onPartial: (String) -> Unit = {},
     /** Службы распознавания нет: попробовать системное окно распознавания. true — запущено. */
-    private val onNoEngine: () -> Boolean = { false }
+    private val onNoEngine: () -> Boolean = { false },
+    private val geminiConfig: () -> GeminiVoiceConfig? = { null },
+    private val geminiEnabled: () -> Boolean = { false }
 ) {
     var listening by mutableStateOf(false)
+        private set
+    var transcribing by mutableStateOf(false)
         private set
     var status by mutableStateOf(tr("Tap the microphone and speak"))
         private set
@@ -529,6 +533,9 @@ class VoiceInput(
     /** Встроенное распознавание не работает — показать кнопку другого голосового ввода. */
     var needsFallback by mutableStateOf(false)
         private set
+    private val geminiRecorder = GeminiRecorder()
+    private var geminiActive = false
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     /** Кто сейчас распознаёт: null — системный сервис по умолчанию, иначе явный компонент. */
     private var engine: ComponentName? = null
@@ -652,6 +659,7 @@ class VoiceInput(
     fun start(language: KeyboardLanguage, rambler: Boolean = false, autoStop: Boolean = false) {
         restartHandler.removeCallbacks(restartRecognition)
         active = false
+        geminiActive = false
         ramblerMode = rambler
         continuous = rambler || !autoStop
         refreshPermission()
@@ -660,6 +668,22 @@ class VoiceInput(
             return
         }
         needsFallback = false
+        lastLanguage = language
+        val gCfg = if (geminiEnabled()) geminiConfig() else null
+        if (gCfg != null && gCfg.key.isNotBlank()) {
+            val started = geminiRecorder.start { level ->
+                mainHandler.post { if (geminiActive) rms = level }
+            }
+            if (started) {
+                active = true
+                geminiActive = true
+                listening = true
+                partial = ""
+                status = tr("Recording for Gemini… tap to finish")
+                return
+            }
+            status = tr("Gemini recorder unavailable — using device recognition")
+        }
         options = findEngines()
         optionIndex = 0
         if (options.isEmpty()) {
@@ -727,17 +751,23 @@ class VoiceInput(
             recognizer = created
             created
         }
+        val targetLocale = if (language.baseId == "en") "en-GB" else language.locale
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, language.locale)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, targetLocale)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                putExtra(RecognizerIntent.EXTRA_ENABLE_FORMATTING, RecognizerIntent.FORMATTING_OPTIMIZE_QUALITY)
+                putExtra(RecognizerIntent.EXTRA_HIDE_PARTIAL_TRAILING_PUNCTUATION, false)
+                putExtra(RecognizerIntent.EXTRA_MASK_OFFENSIVE_WORDS, false)
+            }
             VoiceBridge.uncensored(this)
             if (continuous) {
-                // подумать посреди фразы можно: запись не обрывается на первой же паузе
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 6000L)
+                // Allow natural pauses mid-sentence without prematurely stopping dictation
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 7000L)
             }
         }
         partial = ""
@@ -769,6 +799,44 @@ class VoiceInput(
 
     fun stop() {
         restartHandler.removeCallbacks(restartRecognition)
+        if (geminiActive) {
+            geminiActive = false
+            active = false
+            listening = false
+            rms = 0f
+            val cfg = geminiConfig()
+            val locale = if (lastLanguage?.baseId == "en") "en-GB" else (lastLanguage?.locale ?: "en-GB")
+            val wav = geminiRecorder.stop()
+            if (wav == null || cfg == null || cfg.key.isBlank()) {
+                transcribing = false
+                status = tr("Nothing recorded — tap the microphone again")
+                return
+            }
+            transcribing = true
+            status = tr("Transcribing…")
+            Thread {
+                val res = runCatching { GeminiTranscriber.transcribe(wav, cfg, locale) }
+                mainHandler.post {
+                    transcribing = false
+                    res.onSuccess { text ->
+                        val cleaned = text.trim()
+                        if (cleaned.isNotEmpty()) {
+                            partial = ""
+                            status = tr("Inserted: {0}", cleaned)
+                            onResult(cleaned)
+                        } else {
+                            status = tr("Speech not recognised")
+                        }
+                    }.onFailure { err ->
+                        status = err.message ?: tr("Gemini transcription failed — try again")
+                    }
+                }
+            }.apply {
+                name = "gemini-transcribe"
+                start()
+            }
+            return
+        }
         active = false
         ramblerMode = false
         continuous = false
@@ -779,6 +847,9 @@ class VoiceInput(
 
     fun release() {
         restartHandler.removeCallbacks(restartRecognition)
+        geminiRecorder.cancel()
+        geminiActive = false
+        transcribing = false
         active = false
         continuous = false
         ramblerMode = false

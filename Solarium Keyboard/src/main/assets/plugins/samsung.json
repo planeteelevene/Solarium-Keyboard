@@ -2,7 +2,7 @@
   "id": "builtin.samsung",
   "name": "Samsung One UI",
   "version": "2.0",
-  "author": "Expressive Keyboard",
+  "author": "Solarium Keyboard",
   "description": "Like the Samsung keyboard: light flat keys with rounding, grey function keys, the One UI blue accent. Light and dark variants, with a blue Enter and outlines in the settings.",
   "icon": "📱",
   "skin": {

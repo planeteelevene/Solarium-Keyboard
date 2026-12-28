@@ -2,7 +2,7 @@
   "id": "builtin.nothing",
   "name": "Nothing",
   "version": "2.0",
-  "author": "Expressive Keyboard",
+  "author": "Solarium Keyboard",
   "description": "In the Nothing style: pure monochrome, letters drawn from dots as on a dot matrix, a barely visible dot grid and a red Enter. Dark and light versions; dot outlines in the theme settings.",
   "icon": "⚪",
   "skin": {

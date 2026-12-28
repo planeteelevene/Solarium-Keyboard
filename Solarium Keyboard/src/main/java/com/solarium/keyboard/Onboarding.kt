@@ -421,7 +421,7 @@ internal fun ShapeAmountPicker(settings: KeyboardSettings) {
     val context = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val options = listOf(
-        Triple(ShapeAmount.FULL, "Many shapes", "As designed in Expressive"),
+        Triple(ShapeAmount.FULL, "Many shapes", "As designed in Solarium Keyboard"),
         Triple(ShapeAmount.ACCENTS, "Accents only", "Shapes on the main buttons"),
         Triple(ShapeAmount.NONE, "No shapes", "Circles and rounding")
     )

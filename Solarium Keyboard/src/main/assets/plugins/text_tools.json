@@ -2,7 +2,7 @@
   "id": "builtin.text-tools",
   "name": "Text",
   "version": "1.0",
-  "author": "Expressive Keyboard",
+  "author": "Solarium Keyboard",
   "description": "Transforms of the selected text or the last word: case, layout, translit, quotes",
   "icon": "✨",
   "actions": [

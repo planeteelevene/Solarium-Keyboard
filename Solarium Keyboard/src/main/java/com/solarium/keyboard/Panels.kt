@@ -1771,12 +1771,32 @@ internal fun VoicePanel(
             val idleTint = LocalSkin.current?.buttons?.text ?: palette.onFunc
             Icon(Icons.Rounded.Mic, null, tint = if (listening) palette.onAccent else idleTint, modifier = Modifier.size(44.dp))
         }
-        Text(
-            voice.partial.ifEmpty { voice.status },
-            color = if (voice.partial.isNotEmpty()) palette.accent else palette.muted,
-            fontFamily = font, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 2,
-            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
-        )
+        if (voice.transcribing) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = palette.accent
+                )
+                Text(
+                    tr("Transcribing…"),
+                    color = palette.accent,
+                    fontFamily = font,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+            }
+        } else {
+            Text(
+                voice.partial.ifEmpty { voice.status },
+                color = if (voice.partial.isNotEmpty()) palette.accent else palette.muted,
+                fontFamily = font, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
+            )
+        }
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(palette.func.copy(alpha = 0.35f))
                 .padding(horizontal = 12.dp, vertical = 8.dp),

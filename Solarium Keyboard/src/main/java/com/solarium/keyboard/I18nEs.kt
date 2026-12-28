@@ -31,7 +31,7 @@ internal val ES_STRINGS: Map<String, String> = hashMapOf(
     "Try the keyboard right here. You can change the theme, shapes and features in settings; they open after “Done”." to "Prueba el teclado aquí mismo. Puedes cambiar el tema, las formas y las funciones en los ajustes; se abren después de «Listo».",
     "Type something…" to "Escribe algo…",
     "Lots of shapes" to "Muchas formas",
-    "As Expressive intends" to "Como lo concibe Expressive",
+    "As Solarium Keyboard intends" to "Como lo concibe Solarium Keyboard",
     "Accents only" to "Solo acentos",
     "Shapes on the main buttons" to "Formas en los botones principales",
     "No shapes" to "Sin formas",

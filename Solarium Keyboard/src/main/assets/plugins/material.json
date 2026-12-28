@@ -2,7 +2,7 @@
   "id": "builtin.material",
   "name": "Material 3 · Google",
   "version": "2.1",
-  "author": "Expressive Keyboard",
+  "author": "Solarium Keyboard",
   "description": "A keyboard following Google's Material 3 guidelines, as in Gboard: Material You colours, rounded rectangular keys, tonal function keys, text popups.",
   "icon": "🟣",
   "enabledByDefault": true,

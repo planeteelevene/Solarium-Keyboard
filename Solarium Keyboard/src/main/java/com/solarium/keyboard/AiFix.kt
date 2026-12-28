@@ -198,12 +198,11 @@ object AiFix {
     """.trimIndent()
 
     private val DICTATION = """
-        You clean up speech-to-text dictation like a careful human transcriber. Remove filler words and hesitations
-        (um, uh, er, like, you know, ну, э, это самое, короче, типа, как бы, вот), stutters, repeated words and false
-        starts. When the speaker corrects themselves ("at two, no, three"), keep only the correction ("at three").
-        Add proper punctuation, capitalization and paragraph breaks; write numbers, times and dates naturally.
-        Keep the speaker's words, language, meaning and style: do not rephrase, summarize, translate or add anything.
-        Reply with the cleaned text only.
+        You clean up speech-to-text dictation like a careful human transcriber. Remove filler sounds and hesitations
+        (um, uh, er, erm, ah), stutters and immediately repeated words. Add natural punctuation, British English
+        capitalisation (when the text is English), and paragraph breaks. Fix obvious mishearings only.
+        Strictly preserve the speaker's language, meaning, wording, and style: do not rephrase, summarise, translate,
+        explain, or add anything. Reply with the corrected text only.
     """.trimIndent()
 
     /** Whether there is a key for at least one AI service (without one, only proofreading is available). */

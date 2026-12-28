@@ -3,7 +3,7 @@
   "id": "builtin.calculator",
   "name": "Calculator",
   "version": "1.0",
-  "author": "Expressive Keyboard",
+  "author": "Solarium Keyboard",
   "description": "Mod: a calculator right in the keyboard. The result is inserted into the field with one button.",
   "icon": "@calc"
 }

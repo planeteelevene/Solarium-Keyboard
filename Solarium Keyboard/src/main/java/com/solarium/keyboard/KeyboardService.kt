@@ -588,7 +588,17 @@ class ComposeKeyboardService : InputMethodService(),
                 ClipImages.cleanup(this@ComposeKeyboardService, pinned)
             }
         }
-        voice = VoiceInput(this, onResult = ::commitVoice, onPartial = ::commitPartialVoice, onNoEngine = ::launchVoiceWindow)
+        voice = VoiceInput(
+            this,
+            onResult = ::commitVoice,
+            onPartial = ::commitPartialVoice,
+            onNoEngine = ::launchVoiceWindow,
+            geminiConfig = {
+                val s = settings
+                if (s.geminiKey.isBlank()) null else GeminiVoiceConfig(s.geminiKey.trim(), s.geminiModel)
+            },
+            geminiEnabled = { settings.voiceGeminiTranscribe }
+        )
         clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         clipboardManager?.addPrimaryClipChangedListener(clipListener)
         syncClipboard()
@@ -3681,36 +3691,57 @@ class ComposeKeyboardService : InputMethodService(),
         val ic = currentInputConnection ?: return
         var t = text.trim()
         if (t.isEmpty()) {
-            finishComposing(ic)
+            ic.finishComposingText()
             return
         }
-        if (kb.shift != ShiftState.OFF && kb.language.hasCase) t = t.replaceFirstChar { it.uppercase() }
+        if (kb.shift != ShiftState.OFF && kb.language.hasCase && startsSentence(currentInputEditorInfo)) {
+            t = t.replaceFirstChar { it.uppercase() }
+        }
         val before = runCatching { ic.getTextBeforeCursor(1, 0) }.getOrNull()?.lastOrNull()
-        if (before != null && !before.isWhitespace() && before !in "([{«\"'„“") t = " $t"
+        if (before != null && !before.isWhitespace() && before !in "([{«\"'„“" && t.first() !in ",.?!;:)") t = " $t"
         ic.setComposingText(t, 1)
     }
 
     /**
-      * A recognised phrase: capitalised at the start of a sentence (the service often returns everything lowercase),
-      * separated by a space when right against a word, so it doesn't merge with it.
+      * A recognised phrase: spoken punctuation & local cleanup applied cleanly, capitalised only at
+      * a real sentence boundary, separated by a single space when adjacent to a word.
      */
     private fun commitVoice(text: String) {
         val ic = currentInputConnection ?: return
-        finishComposing(ic)
+        ic.finishComposingText()
+        composing = ""
+        composingStart = -1
         var t = text.trim()
         if (t.isEmpty()) return
+        val langId = if (kb.language.baseId == "en") "en" else kb.language.id.substringBefore('-')
         // a mod may replace the recognised text (a string) or refuse to insert it (false)
         if (ScriptHost.has("voice")) for (r in ScriptHost.emit("voice", mapOf("text" to t))) {
             if (r == false) return
             if (r is String) t = r.trim()
         }
         if (t.isEmpty()) return
-        if (kb.shift != ShiftState.OFF && kb.language.hasCase) t = t.replaceFirstChar { it.uppercase() }
+        if (settings.voiceSpokenPunct) t = LocalSpeechClean.spokenPunctuation(t, langId)
+        if (settings.voiceAutoPunct) {
+            t = LocalSpeechClean.clean(t, langId)
+            t = LocalSpeechClean.autoPunctuate(t, langId)
+        }
+        if (t.isEmpty()) return
+        val atSentenceStart = kb.shift != ShiftState.OFF || startsSentence(currentInputEditorInfo)
+        if (atSentenceStart && kb.language.hasCase && t.first().isLowerCase()) {
+            t = t.replaceFirstChar { it.uppercase() }
+        } else if (!atSentenceStart && kb.shift == ShiftState.OFF && kb.language.hasCase &&
+            t.length >= 2 && t.first().isUpperCase() && t[1].isLowerCase() &&
+            !(langId == "en" && (t.startsWith("I ") || t.startsWith("I'")))
+        ) {
+            t = t.replaceFirstChar { it.lowercase() }
+        }
         val before = runCatching { ic.getTextBeforeCursor(1, 0) }.getOrNull()?.lastOrNull()
-        if (before != null && !before.isWhitespace() && before !in "([{«\"'„“") t = " $t"
-        commitText("$t ")
+        val startsWithPunct = t.first() in ",.?!;:)\n"
+        if (before != null && !before.isWhitespace() && before !in "([{«\"'„“" && !startsWithPunct) t = " $t"
+        val trailing = if (t.endsWith("\n")) "" else " "
+        commitText(t + trailing)
         if (kb.shift == ShiftState.SINGLE) kb.shift = ShiftState.OFF
-        cleanVoice("$t ")
+        cleanVoice(t + trailing)
     }
 
     /**

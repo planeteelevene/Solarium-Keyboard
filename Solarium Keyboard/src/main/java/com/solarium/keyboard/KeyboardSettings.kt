@@ -396,6 +396,12 @@ data class KeyboardSettings(
     val dynamicZones: Boolean = true,
     /** Голосовой ввод чистится ИИ (без «э-э», повторов и оговорок), если задан ключ ИИ. */
     val aiVoiceCleanup: Boolean = true,
+    /** Convert spoken commands ("comma", "full stop", "new line") into punctuation. */
+    val voiceSpokenPunct: Boolean = true,
+    /** Strip filler words and add local punctuation and capitalisation after dictation. */
+    val voiceAutoPunct: Boolean = true,
+    /** Record audio and transcribe with Gemini API using the user's saved key (off by default). */
+    val voiceGeminiTranscribe: Boolean = false,
     /** Кнопка панели функций в строке подсказок. Без неё и без подсказок панель функций видна всегда. */
     val toolsButton: Boolean = true,
     /** Панель функций закреплена отдельной строкой над подсказками (удержание кнопки панели функций). */
@@ -794,6 +800,9 @@ object KeyboardPrefs {
             correctEverywhere = p.getBoolean("correct_everywhere", true),
             dynamicZones = p.getBoolean("dynamic_zones", true),
             aiVoiceCleanup = p.getBoolean("ai_voice_cleanup", true),
+            voiceSpokenPunct = p.getBoolean("voice_spoken_punct", true),
+            voiceAutoPunct = p.getBoolean("voice_auto_punct", true),
+            voiceGeminiTranscribe = p.getBoolean("voice_gemini_transcribe", false),
             toolsButton = p.getBoolean("tools_button", true),
             pinnedTools = p.getBoolean("pinned_tools", false),
             holdMode = p.getString("hold_mode", "VARIANTS") ?: "VARIANTS",
@@ -851,7 +860,7 @@ object KeyboardPrefs {
             "show_hints", "show_header", "number_pad", "floating_keyboard", "liquid_glass", "glass_merge", "myanmar_visual", "show_suggestions", "inline_calculator", "enter_hold_send", "show_mic_button", "voice_auto_stop", "suggestions_full_width", "show_emoji_key", "show_globe_key", "panel_animations",
             "backspace_swipe", "fast_backspace_repeat", "swipe_down_hide", "clipboard_history", "clipboard_space_after_paste", "auto_clean_messy_paste", "clipboard_pinned_top", "clipboard_hide_on_type", "classic_settings_ui", "show_keyboard_preview", "instant_input", "glide_typing", "glide_trail", "swipe_up_hint",
             "space_long_press", "auto_pair", "incognito", "continuous_learning", "dict_auto_download", "punctuation_keys", "keep_symbol_pages_open", "smart_punctuation", "static_photo_blur", "dynamic_shadows",
-            "system_spellcheck", "edit_bar", "auto_space_punct", "auto_code_detect", "eco_mode", "eco_press", "eco_panels", "eco_blur", "eco_trail", "eco_preview", "eco_haptics", "eco_sound", "eco_suggestions", "dash_merge", "clip_screenshots", "correct_everywhere", "dynamic_zones", "ai_voice_cleanup", "tools_button", "pinned_tools", "landscape_split", "separate_app_font"
+            "system_spellcheck", "edit_bar", "auto_space_punct", "auto_code_detect", "eco_mode", "eco_press", "eco_panels", "eco_blur", "eco_trail", "eco_preview", "eco_haptics", "eco_sound", "eco_suggestions", "dash_merge", "clip_screenshots", "correct_everywhere", "dynamic_zones", "ai_voice_cleanup", "voice_spoken_punct", "voice_auto_punct", "voice_gemini_transcribe", "tools_button", "pinned_tools", "landscape_split", "separate_app_font"
         ).forEach { put(it, 'b') }
         listOf(
             "theme_mode", "accent_shape_preset", "haptic_mode", "font_style", "app_font_style", "color_source", "kb_color_source", "one_handed", "space_swipe", "space_swipe_vertical", "clipboard_offer_position", "clipboard_compact_offer", "photo_fit",

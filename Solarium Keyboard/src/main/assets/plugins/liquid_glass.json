@@ -2,7 +2,7 @@
   "id": "builtin.liquid-glass",
   "name": "Liquid glass",
   "version": "4.1",
-  "author": "Expressive Keyboard",
+  "author": "Solarium Keyboard",
   "description": "A liquid-glass keyboard: on Android 12+ it blurs the app beneath itself, the keys are frosted glass with grain, a sheen and a rim; the sheen flows under the finger, presses spring like jelly and the popup drips out of the key as a drop. In the theme settings: key blur, grain, refraction, sheen.",
   "icon": "🫧",
   "skin": {

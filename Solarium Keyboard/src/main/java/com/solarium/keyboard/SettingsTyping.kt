@@ -733,10 +733,28 @@ internal fun AiAgentsPage(settings: KeyboardSettings) {
         )
         ToggleItem(
             Icons.Rounded.AutoFixHigh, "Clean dictation (AI)",
-            "Like Rambler on Pixel: filler words ('um'), repetitions and slips are removed from voice input and punctuation is added. Needs an AI key",
+            "Removes filler words ('um', 'uh'), adds punctuation and fixes obvious mishearings. Needs an AI key",
             settings.aiVoiceCleanup,
-            shape = RoundedCornerShape(24.dp)
+            shape = groupCardShape(0, 4)
         ) { KeyboardPrefs.edit(context) { putBoolean("ai_voice_cleanup", it) } }
+        ToggleItem(
+            Icons.Rounded.RecordVoiceOver, "Spoken punctuation",
+            "Convert 'comma', 'full stop', 'question mark', 'new line' and similar commands into punctuation",
+            settings.voiceSpokenPunct,
+            shape = groupCardShape(1, 4)
+        ) { KeyboardPrefs.edit(context) { putBoolean("voice_spoken_punct", it) } }
+        ToggleItem(
+            Icons.Rounded.Spellcheck, "Auto punctuation",
+            "Strip fillers ('um', 'uh'), fix capitalisation and add commas, full stops and question marks locally",
+            settings.voiceAutoPunct,
+            shape = groupCardShape(2, 4)
+        ) { KeyboardPrefs.edit(context) { putBoolean("voice_auto_punct", it) } }
+        ToggleItem(
+            Icons.Rounded.Mic, "Gemini transcription",
+            "Record 16 kHz mono audio and transcribe via your saved Gemini API key in British English (en-GB). Falls back cleanly if unavailable",
+            settings.voiceGeminiTranscribe,
+            shape = groupCardShape(3, 4)
+        ) { KeyboardPrefs.edit(context) { putBoolean("voice_gemini_transcribe", it) } }
     }
     keyDialog?.let { k ->
         val (title, current, hint) = when (k) {

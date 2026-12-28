@@ -3,7 +3,7 @@
   "id": "builtin.effects",
   "name": "Effects",
   "version": "1.0",
-  "author": "Expressive Keyboard",
+  "author": "Solarium Keyboard",
   "description": "An example mod on API 4: sparks and liquid bounce off the keys and react to the finger, a shader, keyboard tilt. The settings are split into tabs, with presets.",
   "icon": "@magic",
   "enabledByDefault": false,

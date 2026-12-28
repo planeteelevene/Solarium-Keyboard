@@ -3,7 +3,7 @@
   "id": "builtin.studio",
   "name": "Studio",
   "version": "1.0",
-  "author": "Expressive Keyboard",
+  "author": "Solarium Keyboard",
   "description": "An example mod on API 3: a synthesizer piano, drawing on the keyboard with a finger, quick phrases typed right in the mod, text-to-speech and its own settings. Open its code to make your own mod.",
   "icon": "@music",
   "enabledByDefault": false,

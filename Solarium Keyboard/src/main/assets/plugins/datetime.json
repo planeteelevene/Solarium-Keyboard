@@ -2,7 +2,7 @@
   "id": "builtin.datetime",
   "name": "Date & time",
   "version": "1.0",
-  "author": "Expressive Keyboard",
+  "author": "Solarium Keyboard",
   "description": "Insert the date and time, with the :date, :time, :now shortcuts",
   "icon": "📅",
   "actions": [

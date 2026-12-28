@@ -3,7 +3,7 @@
   "id": "builtin.notes",
   "name": "Notes",
   "version": "1.0",
-  "author": "Expressive Keyboard",
+  "author": "Solarium Keyboard",
   "description": "Mod: save the selected or copied text and insert it back with one tap. Notes are stored on the phone only.",
   "icon": "@note",
   "permissions": ["read_text", "clipboard"]
